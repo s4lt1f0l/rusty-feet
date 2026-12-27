@@ -1,0 +1,209 @@
+//! Pure-Rust text cleanup and formatting helpers for Hypixel SkyBlock.
+
+use std::borrow::Cow;
+
+/// Strip Minecraft legacy formatting pairs (`§` followed by any single char).
+/// Returns `Cow::Borrowed` without allocating when no `'§'` is present.
+#[allow(dead_code)]
+pub fn strip_control_codes(s: &str) -> Cow<'_, str> {
+    if !s.contains('§') {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            let _ = chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Strip Unicode Private Use Area glyphs (`U+E000..=U+F8FF`) used by Hypixel.
+/// Returns `Cow::Borrowed` without allocating when none are present.
+#[allow(dead_code)]
+pub fn strip_private_use(s: &str) -> Cow<'_, str> {
+    if !s.chars().any(is_private_use) {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if !is_private_use(c) {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn is_private_use(c: char) -> bool {
+    matches!(c, '\u{E000}'..='\u{F8FF}')
+}
+
+/// Strip control codes and PUA glyphs, collapse repeated ASCII/Unicode whitespace
+/// into single spaces, and trim leading/trailing whitespace.
+pub fn clean_hypixel_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    let mut pending_space = false;
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            let _ = chars.next();
+            continue;
+        }
+        if is_private_use(c) {
+            continue;
+        }
+        if c.is_whitespace() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+        } else {
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Format coin values concisely matching Feet's `shortFormat`.
+#[allow(dead_code)]
+pub fn short_format_coins(value: f64) -> String {
+    if !value.is_finite() {
+        return "0".to_owned();
+    }
+    let abs = value.abs();
+    let sign = if value < 0.0 { "-" } else { "" };
+    if abs >= 1e9 {
+        format!("{sign}{:.2}B", abs / 1e9)
+    } else if abs >= 1e6 {
+        format!("{sign}{:.2}M", abs / 1e6)
+    } else if abs >= 1e3 {
+        format!("{sign}{:.1}k", abs / 1e3)
+    } else {
+        format!("{sign}{abs:.0}")
+    }
+}
+
+/// Format a duration in milliseconds matching Feet's `formatTime`.
+#[allow(dead_code)]
+pub fn format_duration_ms(ms: u64, decimals: usize) -> String {
+    if ms == 0 {
+        return "0s".to_owned();
+    }
+    let mut remaining = ms;
+    let hours = remaining / 3_600_000;
+    remaining %= 3_600_000;
+    let minutes = remaining / 60_000;
+    remaining %= 60_000;
+    let seconds = remaining as f64 / 1000.0;
+
+    let mut out = String::new();
+    if hours > 0 {
+        out.push_str(&hours.to_string());
+        out.push_str("h ");
+    }
+    if minutes > 0 {
+        out.push_str(&minutes.to_string());
+        out.push_str("m ");
+    }
+    use std::fmt::Write;
+    let _ = write!(out, "{seconds:.decimals$}s");
+    out
+}
+
+/// Parse either ASCII decimal digits or Roman numerals (case-insensitive).
+#[allow(dead_code)]
+pub fn roman_to_u32(s: &str) -> Option<u32> {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return trimmed.parse::<u32>().ok();
+    }
+    let mut prev = 0u32;
+    let mut total = 0u32;
+    for b in trimmed.bytes().rev() {
+        let val = match b.to_ascii_uppercase() {
+            b'I' => 1,
+            b'V' => 5,
+            b'X' => 10,
+            b'L' => 50,
+            b'C' => 100,
+            b'D' => 500,
+            b'M' => 1000,
+            _ => return None,
+        };
+        if val < prev {
+            total = total.checked_sub(val)?;
+        } else {
+            total = total.checked_add(val)?;
+            prev = val;
+        }
+    }
+    Some(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_control_codes_borrows_when_clean_and_handles_trailing_section() {
+        let clean = "SkyBlock Hub";
+        assert!(matches!(strip_control_codes(clean), Cow::Borrowed("SkyBlock Hub")));
+        assert_eq!(strip_control_codes("§a§lHello §cWorld§"), "Hello World");
+        assert_eq!(strip_control_codes("§§a"), "a");
+        assert_eq!(strip_control_codes("§"), "");
+    }
+
+    #[test]
+    fn strip_private_use_borrows_when_clean_and_removes_pua() {
+        let clean = "Area: Hub";
+        assert!(matches!(strip_private_use(clean), Cow::Borrowed("Area: Hub")));
+        assert_eq!(strip_private_use("\u{E000}Area: \u{F8FF}Hub"), "Area: Hub");
+    }
+
+    #[test]
+    fn clean_hypixel_text_strips_and_collapses_spaces() {
+        assert_eq!(
+            clean_hypixel_text("  §6\u{E012}Party  >   §b[MVP+]  Steve :  hi  "),
+            "Party > [MVP+] Steve : hi"
+        );
+        assert_eq!(clean_hypixel_text("§a\u{E000}   "), "");
+    }
+
+    #[test]
+    fn short_format_coins_matches_feet_conventions() {
+        assert_eq!(short_format_coins(0.0), "0");
+        assert_eq!(short_format_coins(999.0), "999");
+        assert_eq!(short_format_coins(1_500.0), "1.5k");
+        assert_eq!(short_format_coins(2_345_678.0), "2.35M");
+        assert_eq!(short_format_coins(-1_250_000_000.0), "-1.25B");
+        assert_eq!(short_format_coins(f64::NAN), "0");
+        assert_eq!(short_format_coins(f64::INFINITY), "0");
+    }
+
+    #[test]
+    fn format_duration_ms_formats_hours_minutes_seconds() {
+        assert_eq!(format_duration_ms(0, 2), "0s");
+        assert_eq!(format_duration_ms(12_340, 2), "12.34s");
+        assert_eq!(format_duration_ms(125_000, 1), "2m 5.0s");
+        assert_eq!(format_duration_ms(3_784_500, 2), "1h 3m 4.50s");
+    }
+
+    #[test]
+    fn roman_to_u32_parses_digits_and_numerals() {
+        assert_eq!(roman_to_u32("42"), Some(42));
+        assert_eq!(roman_to_u32("VII"), Some(7));
+        assert_eq!(roman_to_u32("xiv"), Some(14));
+        assert_eq!(roman_to_u32("MCMXCIX"), Some(1999));
+        assert_eq!(roman_to_u32(""), None);
+        assert_eq!(roman_to_u32("XIIZ"), None);
+    }
+}

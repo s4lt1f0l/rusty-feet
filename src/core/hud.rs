@@ -1,0 +1,326 @@
+//! Proportional HUD registry, layout math, live renderer, and drag HUD editor.
+
+use crate::core::config::{FeetConfig, HudPosition, MOD_VERSION};
+use mod_api::DrawContext;
+
+pub const BANNER_TEXT: &str = concat!("Feet ", "0.1.0");
+const BANNER_PAD_X: f32 = 4.0;
+const BANNER_PAD_Y: f32 = 3.0;
+const LINE_HEIGHT: f32 = 9.0;
+
+pub struct HudSpec {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub default_pos: HudPosition,
+    pub preview_text: &'static str,
+}
+
+pub const BANNER_HUD: HudSpec = HudSpec {
+    id: "feet_banner",
+    title: "Feet Banner",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.012,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: BANNER_TEXT,
+};
+
+pub const ALL_HUDS: &[HudSpec] = &[BANNER_HUD];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DragState {
+    pub hud_id: &'static str,
+    pub offset: [f32; 2],
+    pub box_size: [f32; 2],
+}
+
+#[derive(Debug, Default)]
+pub struct HudEditorState {
+    pub dragging: Option<DragState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorAction {
+    None,
+    DirtyConfig,
+    OpenClickGui,
+}
+
+pub fn hud_rect(pos: &HudPosition, screen: [f32; 2], base_size: [f32; 2]) -> [f32; 4] {
+    let clamped = pos.clamped();
+    let w = (base_size[0].max(1.0) * clamped.scale).min(screen[0].max(1.0));
+    let h = (base_size[1].max(1.0) * clamped.scale).min(screen[1].max(1.0));
+    let max_x = (screen[0] - w).max(0.0);
+    let max_y = (screen[1] - h).max(0.0);
+    [clamped.rx * max_x, clamped.ry * max_y, w, h]
+}
+
+pub fn drag_to_proportional(
+    mouse: [f32; 2],
+    offset: [f32; 2],
+    screen: [f32; 2],
+    box_size: [f32; 2],
+) -> (f32, f32) {
+    let max_x = (screen[0] - box_size[0]).max(0.0);
+    let max_y = (screen[1] - box_size[1]).max(0.0);
+    let rx = if max_x > 0.0 {
+        ((mouse[0] - offset[0]) / max_x).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let ry = if max_y > 0.0 {
+        ((mouse[1] - offset[1]) / max_y).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (rx, ry)
+}
+
+pub fn point_in_rect(point: [f32; 2], rect: [f32; 4]) -> bool {
+    point[0] >= rect[0]
+        && point[0] <= rect[0] + rect[2]
+        && point[1] >= rect[1]
+        && point[1] <= rect[1] + rect[3]
+}
+
+pub fn hit_test_hud<'a>(mouse: [f32; 2], items: &[(&'a str, [f32; 4])]) -> Option<&'a str> {
+    items
+        .iter()
+        .rev()
+        .find(|(_, rect)| point_in_rect(mouse, *rect))
+        .map(|(id, _)| *id)
+}
+
+pub fn back_button_rect(screen: [f32; 2]) -> [f32; 4] {
+    let w = 110.0_f32.min((screen[0] - 20.0).max(60.0));
+    let h = 22.0;
+    [(screen[0] - w) * 0.5, (screen[1] - 34.0).max(32.0), w, h]
+}
+
+fn global_hud_scale(cfg: &FeetConfig) -> f32 {
+    cfg.setting_number("click_gui", "hud_scale", 0.5, 2.0, 1.0) as f32
+}
+
+fn banner_visible(cfg: &FeetConfig) -> bool {
+    cfg.setting_bool("click_gui", "banner_hud", true)
+}
+
+fn banner_base_size(text_width: f32) -> [f32; 2] {
+    [text_width + BANNER_PAD_X * 2.0, LINE_HEIGHT + BANNER_PAD_Y * 2.0]
+}
+
+pub fn hud_box_on_screen(
+    spec: &HudSpec,
+    cfg: &FeetConfig,
+    screen: [f32; 2],
+    text_width: f32,
+) -> (HudPosition, [f32; 4], f32) {
+    let stored = cfg.hud_pos(spec.id, spec.default_pos);
+    let scale = (stored.scale * global_hud_scale(cfg)).clamp(0.5, 3.0);
+    let effective = HudPosition { scale, ..stored };
+    let base = banner_base_size(text_width);
+    let rect = hud_rect(&effective, screen, base);
+    (stored, rect, scale)
+}
+
+pub fn render_huds(draw: &mut dyn DrawContext, cfg: &FeetConfig) {
+    if !banner_visible(cfg) {
+        return;
+    }
+    let screen = draw.size();
+    let tw = draw.text_width(BANNER_TEXT);
+    let (_, rect, scale) = hud_box_on_screen(&BANNER_HUD, cfg, screen, tw);
+    draw.text_scaled(
+        BANNER_TEXT,
+        [rect[0] + BANNER_PAD_X * scale, rect[1] + BANNER_PAD_Y * scale],
+        0xFFFF_FFFF,
+        true,
+        scale,
+    );
+}
+
+pub fn render_hud_editor(
+    draw: &mut dyn DrawContext,
+    cfg: &FeetConfig,
+    editor: &HudEditorState,
+    mouse: [f32; 2],
+) {
+    let screen = draw.size();
+    draw.fill([0.0, 0.0, screen[0], screen[1]], 0x6600_0000);
+
+    let hint = "Feet HUD Editor — Drag HUDs to move • Esc to save & close";
+    let hint_w = draw.text_width(hint) + 16.0;
+    let hint_x = (screen[0] - hint_w) * 0.5;
+    draw.fill([hint_x, 8.0, hint_w, 18.0], 0xCC16_1822);
+    draw.text(hint, [hint_x + 8.0, 13.0], 0xFFE6_E9F2, true);
+
+    for spec in ALL_HUDS {
+        let tw = draw.text_width(spec.preview_text);
+        let (_, rect, scale) = hud_box_on_screen(spec, cfg, screen, tw);
+        let is_drag = editor
+            .dragging
+            .is_some_and(|d| d.hud_id == spec.id);
+        let is_hover = point_in_rect(mouse, rect);
+        let bg = if is_drag {
+            0xAA2E_204A
+        } else if is_hover {
+            0x9924_283B
+        } else {
+            0x7716_1822
+        };
+        let border = if is_drag || is_hover {
+            0xFFA7_8BFA
+        } else {
+            0xFF6B_7280
+        };
+        draw.fill(rect, bg);
+        draw_border(draw, rect, border);
+        if is_drag || is_hover {
+            draw.text(spec.title, [rect[0], (rect[1] - 10.0).max(0.0)], border, true);
+        }
+        draw.text_scaled(
+            spec.preview_text,
+            [rect[0] + BANNER_PAD_X * scale, rect[1] + BANNER_PAD_Y * scale],
+            0xFFFF_FFFF,
+            true,
+            scale,
+        );
+    }
+
+    let back = back_button_rect(screen);
+    let back_hover = point_in_rect(mouse, back);
+    draw.fill(back, if back_hover { 0xEE7C_3AED } else { 0xDD1F_2333 });
+    draw_border(draw, back, if back_hover { 0xFFC4_B5FD } else { 0xFF4B_5563 });
+    let label = format!("Back to Feet {MOD_VERSION}");
+    let lw = draw.text_width(&label);
+    draw.text(
+        &label,
+        [back[0] + (back[2] - lw) * 0.5, back[1] + (back[3] - LINE_HEIGHT) * 0.5],
+        0xFFFF_FFFF,
+        true,
+    );
+}
+
+fn draw_border(draw: &mut dyn DrawContext, rect: [f32; 4], color: u32) {
+    let [x, y, w, h] = rect;
+    draw.fill([x, y, w, 1.0], color);
+    draw.fill([x, y + h - 1.0, w, 1.0], color);
+    draw.fill([x, y, 1.0, h], color);
+    draw.fill([x + w - 1.0, y, 1.0, h], color);
+}
+
+pub fn editor_mouse_down(
+    screen: [f32; 2],
+    mouse: [f32; 2],
+    button: i32,
+    cfg: &FeetConfig,
+    editor: &mut HudEditorState,
+    text_widths: &[f32],
+) -> EditorAction {
+    if button != 0 {
+        return EditorAction::None;
+    }
+    if point_in_rect(mouse, back_button_rect(screen)) {
+        editor.dragging = None;
+        return EditorAction::OpenClickGui;
+    }
+
+    let mut boxes: Vec<(&'static str, [f32; 4])> = Vec::with_capacity(ALL_HUDS.len());
+    for (idx, spec) in ALL_HUDS.iter().enumerate() {
+        let tw = text_widths.get(idx).copied().unwrap_or(60.0);
+        let (_, rect, _) = hud_box_on_screen(spec, cfg, screen, tw);
+        boxes.push((spec.id, rect));
+    }
+
+    if let Some(id) = hit_test_hud(mouse, &boxes)
+        && let Some((_, rect)) = boxes.iter().find(|(k, _)| *k == id)
+    {
+        editor.dragging = Some(DragState {
+            hud_id: id,
+            offset: [mouse[0] - rect[0], mouse[1] - rect[1]],
+            box_size: [rect[2], rect[3]],
+        });
+    }
+    EditorAction::None
+}
+
+pub fn editor_mouse_drag(
+    screen: [f32; 2],
+    mouse: [f32; 2],
+    button: i32,
+    cfg: &mut FeetConfig,
+    editor: &HudEditorState,
+) -> EditorAction {
+    if button != 0 {
+        return EditorAction::None;
+    }
+    let Some(drag) = editor.dragging else {
+        return EditorAction::None;
+    };
+    let Some(spec) = ALL_HUDS.iter().find(|s| s.id == drag.hud_id) else {
+        return EditorAction::None;
+    };
+    let (rx, ry) = drag_to_proportional(mouse, drag.offset, screen, drag.box_size);
+    let mut pos = cfg.hud_pos(spec.id, spec.default_pos);
+    pos.rx = rx;
+    pos.ry = ry;
+    cfg.set_hud_pos(spec.id, pos);
+    EditorAction::DirtyConfig
+}
+
+pub fn editor_mouse_up(editor: &mut HudEditorState) {
+    editor.dragging = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hud_rect_and_drag_round_trip() {
+        let screen = [800.0, 450.0];
+        let base = [80.0, 20.0];
+        let pos = HudPosition {
+            rx: 0.25,
+            ry: 0.5,
+            scale: 1.5,
+            enabled: true,
+        };
+        let rect = hud_rect(&pos, screen, base);
+        assert!((rect[2] - 120.0).abs() < 1e-4);
+        assert!((rect[3] - 30.0).abs() < 1e-4);
+        assert!((rect[0] - 0.25 * 680.0).abs() < 1e-4);
+        assert!((rect[1] - 0.5 * 420.0).abs() < 1e-4);
+
+        let offset = [10.0, 5.0];
+        let mouse = [rect[0] + offset[0], rect[1] + offset[1]];
+        let (rx, ry) = drag_to_proportional(mouse, offset, screen, [rect[2], rect[3]]);
+        assert!((rx - 0.25).abs() < 1e-5);
+        assert!((ry - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn drag_clamps_to_screen_bounds_and_handles_tiny_screen() {
+        let (rx, ry) = drag_to_proportional([-50.0, 9999.0], [0.0, 0.0], [400.0, 300.0], [80.0, 20.0]);
+        assert!((rx - 0.0).abs() < 1e-6);
+        assert!((ry - 1.0).abs() < 1e-6);
+
+        let (rx_tiny, ry_tiny) =
+            drag_to_proportional([50.0, 50.0], [0.0, 0.0], [60.0, 10.0], [80.0, 20.0]);
+        assert!((rx_tiny - 0.0).abs() < 1e-6);
+        assert!((ry_tiny - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hit_test_picks_topmost_overlapping_hud() {
+        let items = [
+            ("bottom", [10.0, 10.0, 100.0, 40.0]),
+            ("top", [20.0, 20.0, 50.0, 30.0]),
+        ];
+        assert_eq!(hit_test_hud([25.0, 25.0], &items), Some("top"));
+        assert_eq!(hit_test_hud([12.0, 12.0], &items), Some("bottom"));
+        assert_eq!(hit_test_hud([5.0, 5.0], &items), None);
+    }
+}
