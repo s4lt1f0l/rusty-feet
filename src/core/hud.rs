@@ -76,12 +76,142 @@ pub const CORPSE_PROFIT_HUD: HudSpec = HudSpec {
     preview_text: "Corpse Profit (Session)\nCorpses: 4 (2L 1T 1U)\nNet: +9.3M (2.3M/corpse)",
 };
 
+pub const ARMOR_STACKS_HUD: HudSpec = HudSpec {
+    id: "armor_stacks",
+    title: "Armor Stacks",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.72,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "10⁑",
+};
+
+pub const P5_COUNTDOWN_HUD: HudSpec = HudSpec {
+    id: "p5_countdown",
+    title: "P5 Countdown",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.38,
+        scale: 1.8,
+        enabled: true,
+    },
+    preview_text: "P5 in 2.45s",
+};
+
+pub const P5_DANGER_HUD: HudSpec = HudSpec {
+    id: "p5_danger",
+    title: "P5 Danger",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.46,
+        scale: 1.2,
+        enabled: true,
+    },
+    preview_text: "DANGER 1.2s",
+};
+
+pub const SOLO_DPS_HUD: HudSpec = HudSpec {
+    id: "solo_dps",
+    title: "Solo DPS",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.55,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Solo DPS Player 13.42M/s",
+};
+
+pub const KUUDRA_REMINDER_HUD: HudSpec = HudSpec {
+    id: "kuudra_alerts",
+    title: "Kuudra Reminder Alerts",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.22,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "SWAP TO HOLLOW!",
+};
+
+pub const EATEN_TIMER_HUD: HudSpec = HudSpec {
+    id: "eaten_timer",
+    title: "Eaten Timer",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.62,
+        scale: 1.4,
+        enabled: true,
+    },
+    preview_text: "Eaten In ✈ 9",
+};
+
+pub const STOMACH_HP_HUD: HudSpec = HudSpec {
+    id: "stomach_hp",
+    title: "Stomach Kuudra HP",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.54,
+        scale: 1.2,
+        enabled: true,
+    },
+    preview_text: "❤ 75,000 (75.0%)",
+};
+
+pub const KUUDRA_HITS_HUD: HudSpec = HudSpec {
+    id: "kuudra_hits",
+    title: "Kuudra Hits",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.65,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Freeze 3.2s\nTwilight 14.1s",
+};
+
+pub const ARROW_POISONS_HUD: HudSpec = HudSpec {
+    id: "arrow_poisons",
+    title: "Arrow Poisons",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.75,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "▶ Twilight 32\nToxic 64",
+};
+
+pub const KUUDRA_HIT_ALERT_HUD: HudSpec = HudSpec {
+    id: "kuudra_hit_alerts",
+    title: "Kuudra Hit Alerts",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.28,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "FROZEN!\nIce Spray · 5s",
+};
+
 pub const ALL_HUDS: &[HudSpec] = &[
     BANNER_HUD,
     CPS_HUD,
     RAGNAROCK_HUD,
     ULTRA_RARE_HUD,
     CORPSE_PROFIT_HUD,
+    ARMOR_STACKS_HUD,
+    P5_COUNTDOWN_HUD,
+    P5_DANGER_HUD,
+    SOLO_DPS_HUD,
+    KUUDRA_REMINDER_HUD,
+    EATEN_TIMER_HUD,
+    STOMACH_HP_HUD,
+    KUUDRA_HITS_HUD,
+    ARROW_POISONS_HUD,
+    KUUDRA_HIT_ALERT_HUD,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]

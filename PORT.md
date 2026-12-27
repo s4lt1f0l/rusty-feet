@@ -24,10 +24,10 @@ Tracks all **31 registered modules** from Feet (`0.41.0`, Fabric 26.3) ported to
 | 6 | `UltraRareBookAlert` | SkyBlock | 2 | `screen_menu`, `menu_slot`, `screen_render_post`, `play_local_sound`, `chat_line` | coded |
 | 7 | `PartyCommands` | SkyBlock | 2 | `client_chat_received`, `core/party.rs`, `send_chat`, `chat_line_tagged` | coded |
 | 8 | `CorpseProfit` | SkyBlock | 2 | `client_chat_received`, `core/prices.rs`, `config_files`, `TextHover` | coded |
-| 9 | `ArmorStacks` | Kuudra | 3 | `core/protocol.rs` (actionbar), `client_chat_received`, `render_gui_post` | planned |
-| 10 | `KuudraP5Timer` | Kuudra | 3 | `core/protocol.rs` (bossbar), `client_chat_received`, `client_living_snapshot`, `render_gui_post` | planned |
-| 11 | `KuudraReminders` | Kuudra | 3 | `core/protocol.rs`, `client_chat_received`, `render_gui_post` | planned |
-| 12 | `KuudraHitIndicator` | Kuudra | 3 | `client_chat_received`, `play_level_sound_at_position`, `client_living_snapshot`, `render_gui_post` | planned |
+| 9 | `ArmorStacks` | Kuudra | 3 | `client_session` (actionbar), `play_sound`, `local_equipment`, `render_gui_post` | coded |
+| 10 | `KuudraP5Timer` | Kuudra | 3 | `client_session` (bossbar), `client_block_changed`, `client_chat_received`, `entities_in`, `client_living_snapshot`, `submit_custom_geometry`, `render_gui_post` | coded |
+| 11 | `KuudraReminders` | Kuudra | 3 | `client_chat_received`, `living().effects`, `local_equipment`, `submit_custom_geometry`, `render_gui_post` | coded |
+| 12 | `KuudraHitIndicator` | Kuudra | 3 | `client_packet_send`, `client_chat_received`, `play_sound`, `entities_in`, `client_living_snapshot`, `player.inventory`, `render_gui_post` | coded |
 | 13 | `EtherwarpAim` | Dungeon | 4 | `local_held_stack`, `block_collision`, `camera`, `WorldDrawContext` | planned |
 | 14 | `Navigation` | SkyBlock | 4 | `core/http.rs`, `/nav`, `WorldDrawContext` | planned |
 | 15 | `CorpsePathfinder` | SkyBlock | 4 | `client_chunk_load`, `client_block_changed`, `client_living_snapshot`, `WorldDrawContext` | planned |

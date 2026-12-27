@@ -407,6 +407,115 @@ pub const CORPSE_PROFIT_SETTINGS: &[FeetSettingSpec] = &[
     },
 ];
 
+pub const P5_TIMER_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "peek_tracer",
+        label: "Peek Tracer",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "tracer_thickness",
+        label: "Tracer Thickness",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 10.0,
+            step: 0.5,
+            default: 3.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "danger_sound",
+        label: "Danger Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const KUUDRA_REMINDERS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "second_supply_line",
+        label: "2nd Supply Line",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "arrive_dist",
+        label: "Hide Distance",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 10.0,
+            step: 0.5,
+            default: 3.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "line_duration",
+        label: "Max Duration (s)",
+        kind: SettingKind::Slider {
+            min: 5.0,
+            max: 120.0,
+            step: 5.0,
+            default: 60.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "hollow_reminder",
+        label: "Hollow Armor Reminder",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "build_piles",
+        label: "Build Pile Waypoints",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "alert_sound",
+        label: "Alert Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const KUUDRA_HIT_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "only_in_kuudra",
+        label: "Only In Kuudra",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "hit_alert",
+        label: "Hit Alert",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "ending_warning",
+        label: "Ending Warning",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "alert_sound",
+        label: "Alert Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "last_breath",
+        label: "Last Breath Counter",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "lb_reset_after",
+        label: "LB Reset After (s)",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 60.0,
+            step: 1.0,
+            default: 10.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "lb_party_chat",
+        label: "LB Party Chat",
+        kind: SettingKind::Toggle { default: false },
+    },
+];
+
 pub const MODULES: &[ModuleSpec] = &[
     ModuleSpec {
         id: "click_gui",
@@ -471,6 +580,38 @@ pub const MODULES: &[ModuleSpec] = &[
         description: "Glacite Mineshaft corpse profit tracker & hover breakdown.",
         default_enabled: false,
         settings: CORPSE_PROFIT_SETTINGS,
+    },
+    ModuleSpec {
+        id: "armor_stacks",
+        name: "Armor Stacks",
+        category: Category::Kuudra,
+        description: "Hydra Strike (Terror) and Spirit (Hollow) fast stack counter.",
+        default_enabled: false,
+        settings: &[],
+    },
+    ModuleSpec {
+        id: "kuudra_p5_timer",
+        name: "P5 Timer",
+        category: Category::Kuudra,
+        description: "P5 lair countdown, danger zone timer, peek tracer, and Solo DPS.",
+        default_enabled: false,
+        settings: P5_TIMER_SETTINGS,
+    },
+    ModuleSpec {
+        id: "kuudra_reminders",
+        name: "Kuudra Reminders",
+        category: Category::Kuudra,
+        description: "2nd supply line, Hollow swap, build piles, eaten timer, stomach HP.",
+        default_enabled: false,
+        settings: KUUDRA_REMINDERS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "kuudra_hit_indicator",
+        name: "Kuudra Hit Indicator",
+        category: Category::Kuudra,
+        description: "Ice Spray / Twilight timers, Arrow Poisons HUD, and Last Breath hits.",
+        default_enabled: false,
+        settings: KUUDRA_HIT_SETTINGS,
     },
 ];
 
@@ -1043,7 +1184,7 @@ mod tests {
         assert_eq!(filter_modules(Category::Ui, "").len(), 1);
         assert_eq!(filter_modules(Category::SkyBlock, "").len(), 6);
         assert_eq!(filter_modules(Category::Render, "").len(), 1);
-        assert_eq!(filter_modules(Category::Kuudra, "").len(), 0);
+        assert_eq!(filter_modules(Category::Kuudra, "").len(), 4);
         assert_eq!(filter_modules(Category::All, "click").len(), 2);
         assert_eq!(filter_modules(Category::All, "accent").len(), 1);
         assert_eq!(filter_modules(Category::All, "ragnarock").len(), 1);
