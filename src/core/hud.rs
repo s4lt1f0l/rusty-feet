@@ -7,6 +7,7 @@ pub const BANNER_TEXT: &str = concat!("Feet ", "0.1.0");
 const BANNER_PAD_X: f32 = 4.0;
 const BANNER_PAD_Y: f32 = 3.0;
 const LINE_HEIGHT: f32 = 9.0;
+const LINE_GAP: f32 = 1.0;
 
 pub struct HudSpec {
     pub id: &'static str,
@@ -27,7 +28,61 @@ pub const BANNER_HUD: HudSpec = HudSpec {
     preview_text: BANNER_TEXT,
 };
 
-pub const ALL_HUDS: &[HudSpec] = &[BANNER_HUD];
+pub const CPS_HUD: HudSpec = HudSpec {
+    id: "cps_counter",
+    title: "CPS Counter",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.06,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "CPS: 12 | 8\nMax: 15 | 11\nAvg: 10.4 | 6.2",
+};
+
+pub const RAGNAROCK_HUD: HudSpec = HudSpec {
+    id: "ragnarock_alert",
+    title: "Ragnarock Alerts",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.22,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Casted Rag\n+915 Strength",
+};
+
+pub const ULTRA_RARE_HUD: HudSpec = HudSpec {
+    id: "ultra_rare_alert",
+    title: "Ultra Rare Alert",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.12,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "ULTRA-RARE BOOK!\nSmite VII",
+};
+
+pub const CORPSE_PROFIT_HUD: HudSpec = HudSpec {
+    id: "corpse_profit",
+    title: "Corpse Profit",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.35,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Corpse Profit (Session)\nCorpses: 4 (2L 1T 1U)\nNet: +9.3M (2.3M/corpse)",
+};
+
+pub const ALL_HUDS: &[HudSpec] = &[
+    BANNER_HUD,
+    CPS_HUD,
+    RAGNAROCK_HUD,
+    ULTRA_RARE_HUD,
+    CORPSE_PROFIT_HUD,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DragState {
@@ -107,8 +162,16 @@ fn banner_visible(cfg: &FeetConfig) -> bool {
     cfg.setting_bool("click_gui", "banner_hud", true)
 }
 
-fn banner_base_size(text_width: f32) -> [f32; 2] {
-    [text_width + BANNER_PAD_X * 2.0, LINE_HEIGHT + BANNER_PAD_Y * 2.0]
+fn lines_base_size(max_text_width: f32, line_count: usize) -> [f32; 2] {
+    let count = line_count.max(1) as f32;
+    let h = count * LINE_HEIGHT + (count - 1.0) * LINE_GAP + BANNER_PAD_Y * 2.0;
+    [max_text_width + BANNER_PAD_X * 2.0, h]
+}
+
+pub fn max_preview_width(draw: &dyn DrawContext, text: &str) -> f32 {
+    text.lines()
+        .map(|line| draw.text_width(line))
+        .fold(0.0_f32, f32::max)
 }
 
 pub fn hud_box_on_screen(
@@ -120,7 +183,8 @@ pub fn hud_box_on_screen(
     let stored = cfg.hud_pos(spec.id, spec.default_pos);
     let scale = (stored.scale * global_hud_scale(cfg)).clamp(0.5, 3.0);
     let effective = HudPosition { scale, ..stored };
-    let base = banner_base_size(text_width);
+    let line_count = spec.preview_text.lines().count().max(1);
+    let base = lines_base_size(text_width, line_count);
     let rect = hud_rect(&effective, screen, base);
     (stored, rect, scale)
 }
@@ -141,6 +205,85 @@ pub fn render_huds(draw: &mut dyn DrawContext, cfg: &FeetConfig) {
     );
 }
 
+pub fn render_lines_hud(
+    draw: &mut dyn DrawContext,
+    spec: &HudSpec,
+    cfg: &FeetConfig,
+    lines: &[String],
+    bg_color: Option<u32>,
+    text_color: u32,
+) {
+    if lines.is_empty() {
+        return;
+    }
+    let screen = draw.size();
+    let max_w = lines
+        .iter()
+        .map(|line| draw.text_width(line))
+        .fold(0.0_f32, f32::max);
+    let stored = cfg.hud_pos(spec.id, spec.default_pos);
+    let scale = (stored.scale * global_hud_scale(cfg)).clamp(0.5, 3.0);
+    let base = lines_base_size(max_w, lines.len());
+    let rect = hud_rect(&HudPosition { scale, ..stored }, screen, base);
+    if let Some(bg) = bg_color {
+        draw.fill(rect, bg);
+    }
+    let step = (LINE_HEIGHT + LINE_GAP) * scale;
+    for (i, line) in lines.iter().enumerate() {
+        draw.text_scaled(
+            line,
+            [
+                rect[0] + BANNER_PAD_X * scale,
+                rect[1] + BANNER_PAD_Y * scale + i as f32 * step,
+            ],
+            text_color,
+            true,
+            scale,
+        );
+    }
+}
+
+pub fn render_callout_hud(
+    draw: &mut dyn DrawContext,
+    spec: &HudSpec,
+    cfg: &FeetConfig,
+    title: &str,
+    subtitle: &str,
+    accent_rgb: u32,
+) {
+    let screen = draw.size();
+    let title_w = draw.text_width(title);
+    let sub_w = if subtitle.is_empty() {
+        0.0
+    } else {
+        draw.text_width(subtitle)
+    };
+    let line_count = if subtitle.is_empty() { 1 } else { 2 };
+    let pad_x = 10.0;
+    let pad_y = 6.0;
+    let base_w = title_w.max(sub_w) + pad_x * 2.0;
+    let base_h = line_count as f32 * LINE_HEIGHT + (line_count - 1) as f32 * 2.0 + pad_y * 2.0;
+
+    let stored = cfg.hud_pos(spec.id, spec.default_pos);
+    let scale = (stored.scale * global_hud_scale(cfg)).clamp(0.5, 3.0);
+    let rect = hud_rect(&HudPosition { scale, ..stored }, screen, [base_w, base_h]);
+    let accent = 0xFF00_0000 | (accent_rgb & 0x00FF_FFFF);
+
+    draw.fill(rect, 0xCC11_131D);
+    draw_border(draw, rect, accent);
+    draw.fill([rect[0], rect[1], 3.0 * scale.min(1.5), rect[3]], accent);
+
+    let title_x = rect[0] + (rect[2] - title_w * scale) * 0.5;
+    let title_y = rect[1] + pad_y * scale;
+    draw.text_scaled(title, [title_x, title_y], accent, true, scale);
+
+    if !subtitle.is_empty() {
+        let sub_x = rect[0] + (rect[2] - sub_w * scale) * 0.5;
+        let sub_y = title_y + (LINE_HEIGHT + 2.0) * scale;
+        draw.text_scaled(subtitle, [sub_x, sub_y], 0xFFFF_FFFF, true, scale);
+    }
+}
+
 pub fn render_hud_editor(
     draw: &mut dyn DrawContext,
     cfg: &FeetConfig,
@@ -157,11 +300,9 @@ pub fn render_hud_editor(
     draw.text(hint, [hint_x + 8.0, 13.0], 0xFFE6_E9F2, true);
 
     for spec in ALL_HUDS {
-        let tw = draw.text_width(spec.preview_text);
+        let tw = max_preview_width(draw, spec.preview_text);
         let (_, rect, scale) = hud_box_on_screen(spec, cfg, screen, tw);
-        let is_drag = editor
-            .dragging
-            .is_some_and(|d| d.hud_id == spec.id);
+        let is_drag = editor.dragging.is_some_and(|d| d.hud_id == spec.id);
         let is_hover = point_in_rect(mouse, rect);
         let bg = if is_drag {
             0xAA2E_204A
@@ -180,24 +321,37 @@ pub fn render_hud_editor(
         if is_drag || is_hover {
             draw.text(spec.title, [rect[0], (rect[1] - 10.0).max(0.0)], border, true);
         }
-        draw.text_scaled(
-            spec.preview_text,
-            [rect[0] + BANNER_PAD_X * scale, rect[1] + BANNER_PAD_Y * scale],
-            0xFFFF_FFFF,
-            true,
-            scale,
-        );
+        let step = (LINE_HEIGHT + LINE_GAP) * scale;
+        for (i, line) in spec.preview_text.lines().enumerate() {
+            draw.text_scaled(
+                line,
+                [
+                    rect[0] + BANNER_PAD_X * scale,
+                    rect[1] + BANNER_PAD_Y * scale + i as f32 * step,
+                ],
+                0xFFFF_FFFF,
+                true,
+                scale,
+            );
+        }
     }
 
     let back = back_button_rect(screen);
     let back_hover = point_in_rect(mouse, back);
     draw.fill(back, if back_hover { 0xEE7C_3AED } else { 0xDD1F_2333 });
-    draw_border(draw, back, if back_hover { 0xFFC4_B5FD } else { 0xFF4B_5563 });
+    draw_border(
+        draw,
+        back,
+        if back_hover { 0xFFC4_B5FD } else { 0xFF4B_5563 },
+    );
     let label = format!("Back to Feet {MOD_VERSION}");
     let lw = draw.text_width(&label);
     draw.text(
         &label,
-        [back[0] + (back[2] - lw) * 0.5, back[1] + (back[3] - LINE_HEIGHT) * 0.5],
+        [
+            back[0] + (back[2] - lw) * 0.5,
+            back[1] + (back[3] - LINE_HEIGHT) * 0.5,
+        ],
         0xFFFF_FFFF,
         true,
     );
@@ -303,7 +457,8 @@ mod tests {
 
     #[test]
     fn drag_clamps_to_screen_bounds_and_handles_tiny_screen() {
-        let (rx, ry) = drag_to_proportional([-50.0, 9999.0], [0.0, 0.0], [400.0, 300.0], [80.0, 20.0]);
+        let (rx, ry) =
+            drag_to_proportional([-50.0, 9999.0], [0.0, 0.0], [400.0, 300.0], [80.0, 20.0]);
         assert!((rx - 0.0).abs() < 1e-6);
         assert!((ry - 1.0).abs() < 1e-6);
 

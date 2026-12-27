@@ -110,14 +110,369 @@ pub const CLICK_GUI_SETTINGS: &[FeetSettingSpec] = &[
     },
 ];
 
-pub const MODULES: &[ModuleSpec] = &[ModuleSpec {
-    id: "click_gui",
-    name: "ClickGUI",
-    category: Category::Ui,
-    description: "Settings menu, accent theme, and global HUD options.",
-    default_enabled: true,
-    settings: CLICK_GUI_SETTINGS,
-}];
+pub const CLOCK_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "format",
+        label: "Time Format",
+        kind: SettingKind::Choice {
+            options: &["24h [HH:mm]", "12h [h:mm AM]"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "color_mode",
+        label: "Color Mode",
+        kind: SettingKind::Choice {
+            options: &["Static", "Rainbow"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "chroma_speed",
+        label: "Chroma Speed",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 10.0,
+            step: 0.5,
+            default: 3.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "chroma_wave",
+        label: "Chroma Wave",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 20.0,
+            step: 1.0,
+            default: 4.0,
+        },
+    },
+];
+
+pub const CPS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "show_max",
+        label: "Show Max",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_average",
+        label: "Show Average",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "background",
+        label: "Background Box",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const SEND_COORDS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "chat",
+        label: "Target Chat",
+        kind: SettingKind::Choice {
+            options: &["Party", "All", "Guild"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "max_distance",
+        label: "Max Distance",
+        kind: SettingKind::Slider {
+            min: 5.0,
+            max: 300.0,
+            step: 5.0,
+            default: 100.0,
+        },
+    },
+];
+
+pub const RAGNAROCK_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "strength_gained",
+        label: "Strength Gained Chat",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "announce_party",
+        label: "Announce in Party",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "message_style",
+        label: "Message Style",
+        kind: SettingKind::Choice {
+            options: &["Odin", "Compact", "Detailed"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "cast_alert",
+        label: "Cast Alert",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "cancel_alert",
+        label: "Cancel Alert",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "alert_sound",
+        label: "Alert Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "alert_style",
+        label: "Alert Style",
+        kind: SettingKind::Choice {
+            options: &["Title", "Callout"],
+            default: 0,
+        },
+    },
+];
+
+pub const ULTRA_RARE_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "sound",
+        label: "Play Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "chat",
+        label: "Chat Message",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const PARTY_COMMANDS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "mode",
+        label: "Confirm Mode",
+        kind: SettingKind::Choice {
+            options: &["Confirm", "Auto"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "pending_timeout",
+        label: "Pending Timeout (s)",
+        kind: SettingKind::Slider {
+            min: 5.0,
+            max: 120.0,
+            step: 5.0,
+            default: 30.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "request_sound",
+        label: "Request Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "delay",
+        label: "Send Delay (ticks)",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 20.0,
+            step: 1.0,
+            default: 6.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "join_cooldown",
+        label: "Join Cooldown (s)",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 120.0,
+            step: 5.0,
+            default: 30.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "requeue_dungeon",
+        label: "Requeue Dungeon",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "requeue_kuudra",
+        label: "Requeue Kuudra",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "requeue_delay",
+        label: "Requeue Delay (s)",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 30.0,
+            step: 1.0,
+            default: 2.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "stop_on_leave",
+        label: "Stop On Leave",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "info",
+        label: "Info Commands",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "fun_cmds",
+        label: "Fun Commands",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "warp",
+        label: "!warp / !w",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "transfer",
+        label: "!pt / !ptme",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "kick",
+        label: "!kick",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "all_invite",
+        label: "!allinv",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "promote_demote",
+        label: "!promote / !demote",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "kick_offline",
+        label: "!ko",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "invite",
+        label: "!inv",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "reinvite",
+        label: "!reinvite",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "queue",
+        label: "Queue (!f/!m/!t/!e)",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "downtime",
+        label: "!dt / !downtime",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const CORPSE_PROFIT_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "chat_profit",
+        label: "Chat Profit Message",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "scope",
+        label: "Display Scope",
+        kind: SettingKind::Choice {
+            options: &["Session", "All-Time"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "only_in_glacite",
+        label: "Only in Mineshaft / Tunnels",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "top_drops",
+        label: "Top Drops Shown",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 10.0,
+            step: 1.0,
+            default: 5.0,
+        },
+    },
+];
+
+pub const MODULES: &[ModuleSpec] = &[
+    ModuleSpec {
+        id: "click_gui",
+        name: "ClickGUI",
+        category: Category::Ui,
+        description: "Settings menu, accent theme, and global HUD options.",
+        default_enabled: true,
+        settings: CLICK_GUI_SETTINGS,
+    },
+    ModuleSpec {
+        id: "clock",
+        name: "Clock",
+        category: Category::SkyBlock,
+        description: "Prepends receive timestamp to incoming chat messages.",
+        default_enabled: false,
+        settings: CLOCK_SETTINGS,
+    },
+    ModuleSpec {
+        id: "cps_counter",
+        name: "CPS Counter",
+        category: Category::Render,
+        description: "Left and right clicks per second, max, and average.",
+        default_enabled: false,
+        settings: CPS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "send_coords",
+        name: "Send Coords",
+        category: Category::SkyBlock,
+        description: "Keybind to send looked-at block coords to party/all/guild.",
+        default_enabled: false,
+        settings: SEND_COORDS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "ragnarock",
+        name: "Ragnarock",
+        category: Category::SkyBlock,
+        description: "Strength gained and cast/cancel alerts for Ragnarock Axe.",
+        default_enabled: false,
+        settings: RAGNAROCK_SETTINGS,
+    },
+    ModuleSpec {
+        id: "ultra_rare_book_alert",
+        name: "Ultra Rare Book Alert",
+        category: Category::SkyBlock,
+        description: "Superpairs alert when uncovering an ULTRA-RARE reward.",
+        default_enabled: false,
+        settings: ULTRA_RARE_SETTINGS,
+    },
+    ModuleSpec {
+        id: "party_commands",
+        name: "Party Commands",
+        category: Category::SkyBlock,
+        description: "Responds to !commands in party chat (use /feet pcmd).",
+        default_enabled: false,
+        settings: PARTY_COMMANDS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "corpse_profit",
+        name: "Corpse Profit",
+        category: Category::SkyBlock,
+        description: "Glacite Mineshaft corpse profit tracker & hover breakdown.",
+        default_enabled: false,
+        settings: CORPSE_PROFIT_SETTINGS,
+    },
+];
 
 pub fn find_module(id: &str) -> Option<&'static ModuleSpec> {
     MODULES.iter().find(|m| m.id.eq_ignore_ascii_case(id))
@@ -684,11 +1039,14 @@ mod tests {
 
     #[test]
     fn filter_modules_by_category_and_search() {
-        assert_eq!(filter_modules(Category::All, "").len(), 1);
+        assert_eq!(filter_modules(Category::All, "").len(), MODULES.len());
         assert_eq!(filter_modules(Category::Ui, "").len(), 1);
+        assert_eq!(filter_modules(Category::SkyBlock, "").len(), 6);
+        assert_eq!(filter_modules(Category::Render, "").len(), 1);
         assert_eq!(filter_modules(Category::Kuudra, "").len(), 0);
-        assert_eq!(filter_modules(Category::All, "click").len(), 1);
+        assert_eq!(filter_modules(Category::All, "click").len(), 2);
         assert_eq!(filter_modules(Category::All, "accent").len(), 1);
+        assert_eq!(filter_modules(Category::All, "ragnarock").len(), 1);
         assert_eq!(filter_modules(Category::All, "nonexistent").len(), 0);
     }
 

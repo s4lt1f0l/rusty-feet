@@ -1,0 +1,104 @@
+//! Shared SkyBlock item metadata helpers (pure parsing + thin `mod_api` adapters).
+
+use crate::core::text::strip_control_codes;
+use mod_api::{ClientHost, ItemStack, Tag};
+
+/// Parse `"Strength: +610"` or `"Strength: +1,234.5"` from item lore lines.
+pub fn parse_weapon_strength(lore_lines: &[String]) -> f64 {
+    for raw in lore_lines {
+        let cleaned = strip_control_codes(raw);
+        let trimmed = cleaned.trim();
+        let Some(rest) = trimmed.strip_prefix("Strength:") else {
+            continue;
+        };
+        let Some(num_part) = rest.trim_start().strip_prefix('+') else {
+            continue;
+        };
+        let mut buf = String::new();
+        let mut seen_dot = false;
+        for ch in num_part.chars() {
+            if ch.is_ascii_digit() {
+                buf.push(ch);
+            } else if ch == ',' {
+                continue;
+            } else if ch == '.' && !seen_dot {
+                seen_dot = true;
+                buf.push(ch);
+            } else {
+                break;
+            }
+        }
+        if !buf.is_empty()
+            && let Ok(val) = buf.parse::<f64>()
+            && val.is_finite()
+            && val > 0.0
+        {
+            return val;
+        }
+    }
+    0.0
+}
+
+/// Extract Hypixel SkyBlock item ID (`custom_data.id`) from an [`ItemStack`].
+pub fn skyblock_item_id(stack: &ItemStack) -> Option<String> {
+    let nbt = stack.components()?.as_nbt();
+    let custom_data = nbt
+        .iter()
+        .find(|(k, _)| {
+            let ks = k.to_string_lossy();
+            ks == "minecraft:custom_data" || ks == "custom_data"
+        })
+        .map(|(_, v)| v)?;
+    let Tag::Compound(map) = custom_data else {
+        return None;
+    };
+    map.iter()
+        .find(|(k, _)| k.to_string_lossy() == "id")
+        .and_then(|(_, v)| match v {
+            Tag::String(s) => Some(s.to_string_lossy()),
+            _ => None,
+        })
+        .filter(|s| !s.is_empty())
+}
+
+/// Render an item stack's lore lines to plain strings.
+pub fn item_lore_plain(stack: &ItemStack, host: &dyn ClientHost) -> Vec<String> {
+    stack
+        .lore(host)
+        .into_iter()
+        .filter_map(|line| host.text_string(&line).ok())
+        .collect()
+}
+
+/// Compute a SkyBlock weapon's Strength stat from its lore.
+pub fn item_weapon_strength(stack: &ItemStack, host: &dyn ClientHost) -> f64 {
+    let lore = item_lore_plain(stack, host);
+    parse_weapon_strength(&lore)
+}
+
+/// Return the plain hover name of an item stack.
+pub fn item_hover_name_plain(stack: &ItemStack, host: &dyn ClientHost) -> String {
+    strip_control_codes(&host.hover_name(stack)).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_weapon_strength_from_lore_lines() {
+        assert_eq!(
+            parse_weapon_strength(&[
+                "§7Damage: §c+250".into(),
+                "§7Strength: §c+610 §e(+30)".into(),
+            ]),
+            610.0
+        );
+        assert_eq!(
+            parse_weapon_strength(&["Strength: +1,234.5".into()]),
+            1234.5
+        );
+        assert_eq!(parse_weapon_strength(&["No strength here".into()]), 0.0);
+        assert_eq!(parse_weapon_strength(&["Strength: -50".into()]), 0.0);
+    }
+}

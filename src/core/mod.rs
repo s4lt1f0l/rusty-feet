@@ -2,6 +2,7 @@ pub mod commands;
 pub mod config;
 pub mod http;
 pub mod hud;
+pub mod item;
 pub mod json;
 pub mod location;
 pub mod party;

@@ -7,6 +7,15 @@ pub enum FeetCommand {
     Status,
     Prices,
     ToggleModule(String),
+    PcmdStatus,
+    PcmdRun(Option<u64>),
+    PcmdDrop(u64),
+    PcmdClear,
+    PcmdBlacklistList,
+    PcmdBlacklistAdd(String),
+    PcmdBlacklistRemove(String),
+    CorpseResetSession,
+    CorpseResetAllTime,
     Help,
 }
 
@@ -19,27 +28,67 @@ pub fn parse_command_line(line: &str) -> Option<FeetCommand> {
     if !head.eq_ignore_ascii_case("feet") {
         return None;
     }
-    let args = rest.trim();
-    if args.is_empty() || args.eq_ignore_ascii_case("gui") {
+    let args: Vec<&str> = rest.split_whitespace().collect();
+    let Some(&first) = args.first() else {
         return Some(FeetCommand::OpenGui);
+    };
+    match first.to_ascii_lowercase().as_str() {
+        "gui" => Some(FeetCommand::OpenGui),
+        "hud" => Some(FeetCommand::OpenHudEditor),
+        "status" => Some(FeetCommand::Status),
+        "prices" => Some(FeetCommand::Prices),
+        "toggle" => match args.get(1) {
+            Some(id) => Some(FeetCommand::ToggleModule(id.to_ascii_lowercase())),
+            None => Some(FeetCommand::Help),
+        },
+        "pcmd" => parse_pcmd(&args[1..]),
+        "corpse" => parse_corpse(&args[1..]),
+        _ => Some(FeetCommand::Help),
     }
-    if args.eq_ignore_ascii_case("hud") {
-        return Some(FeetCommand::OpenHudEditor);
+}
+
+fn parse_pcmd(args: &[&str]) -> Option<FeetCommand> {
+    let Some(&sub) = args.first() else {
+        return Some(FeetCommand::PcmdStatus);
+    };
+    match sub.to_ascii_lowercase().as_str() {
+        "run" => match args.get(1) {
+            None => Some(FeetCommand::PcmdRun(None)),
+            Some(id_str) => match id_str.parse::<u64>() {
+                Ok(id) => Some(FeetCommand::PcmdRun(Some(id))),
+                Err(_) => Some(FeetCommand::Help),
+            },
+        },
+        "drop" => args
+            .get(1)
+            .and_then(|s| s.parse::<u64>().ok())
+            .map(FeetCommand::PcmdDrop)
+            .or(Some(FeetCommand::Help)),
+        "clear" => Some(FeetCommand::PcmdClear),
+        "bl" => match args.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("list") | None => Some(FeetCommand::PcmdBlacklistList),
+            Some("add") => args
+                .get(2)
+                .map(|n| FeetCommand::PcmdBlacklistAdd((*n).to_owned()))
+                .or(Some(FeetCommand::Help)),
+            Some("remove") => args
+                .get(2)
+                .map(|n| FeetCommand::PcmdBlacklistRemove((*n).to_owned()))
+                .or(Some(FeetCommand::Help)),
+            _ => Some(FeetCommand::Help),
+        },
+        _ => Some(FeetCommand::Help),
     }
-    if args.eq_ignore_ascii_case("status") {
-        return Some(FeetCommand::Status);
-    }
-    if args.eq_ignore_ascii_case("prices") {
-        return Some(FeetCommand::Prices);
-    }
-    if let Some((sub, tail)) = args.split_once(char::is_whitespace)
-        && sub.eq_ignore_ascii_case("toggle")
-    {
-        let id = tail.trim();
-        if !id.is_empty() {
-            return Some(FeetCommand::ToggleModule(id.to_ascii_lowercase()));
+}
+
+fn parse_corpse(args: &[&str]) -> Option<FeetCommand> {
+    if args.len() >= 2 && args[0].eq_ignore_ascii_case("reset") {
+        if args[1].eq_ignore_ascii_case("session") {
+            return Some(FeetCommand::CorpseResetSession);
         }
-        return Some(FeetCommand::Help);
+        if args[1].eq_ignore_ascii_case("alltime") {
+            return Some(FeetCommand::CorpseResetAllTime);
+        }
     }
     Some(FeetCommand::Help)
 }
@@ -60,6 +109,37 @@ mod tests {
             Some(FeetCommand::ToggleModule("click_gui".into()))
         );
         assert_eq!(parse_command_line("feet toggle   "), Some(FeetCommand::Help));
+        assert_eq!(parse_command_line("feet pcmd"), Some(FeetCommand::PcmdStatus));
+        assert_eq!(parse_command_line("feet pcmd run"), Some(FeetCommand::PcmdRun(None)));
+        assert_eq!(
+            parse_command_line("feet pcmd run 42"),
+            Some(FeetCommand::PcmdRun(Some(42)))
+        );
+        assert_eq!(
+            parse_command_line("feet pcmd drop 7"),
+            Some(FeetCommand::PcmdDrop(7))
+        );
+        assert_eq!(parse_command_line("feet pcmd clear"), Some(FeetCommand::PcmdClear));
+        assert_eq!(
+            parse_command_line("feet pcmd bl list"),
+            Some(FeetCommand::PcmdBlacklistList)
+        );
+        assert_eq!(
+            parse_command_line("feet pcmd bl add Bob"),
+            Some(FeetCommand::PcmdBlacklistAdd("Bob".into()))
+        );
+        assert_eq!(
+            parse_command_line("feet pcmd bl remove Bob"),
+            Some(FeetCommand::PcmdBlacklistRemove("Bob".into()))
+        );
+        assert_eq!(
+            parse_command_line("feet corpse reset session"),
+            Some(FeetCommand::CorpseResetSession)
+        );
+        assert_eq!(
+            parse_command_line("feet corpse reset alltime"),
+            Some(FeetCommand::CorpseResetAllTime)
+        );
         assert_eq!(parse_command_line("feet help"), Some(FeetCommand::Help));
         assert_eq!(parse_command_line("feet bogus"), Some(FeetCommand::Help));
         assert_eq!(parse_command_line("feetfoo"), None);

@@ -17,13 +17,13 @@ Tracks all **31 registered modules** from Feet (`0.41.0`, Fabric 26.3) ported to
 | # | Module | Category | Phase | Horizon API Home | Status |
 |---|---|---|---|---|---|
 | 1 | `ClickGUIModule` | UI | 1A | `mod_screen_open`, `screen_render_post`, `screen_mouse_*`, `screen_key_*`, `screen_char_typed_pre`, `config_files`, `register_key_mapping` | done |
-| 2 | `Clock` | SkyBlock | 2 | `render_gui_post` | planned |
-| 3 | `CpsCounter` | Render | 2 | `client_click_input`, `render_gui_post` | planned |
-| 4 | `SendCoords` | SkyBlock | 2 | `input_key`, `local_player`, `send_chat` | planned |
-| 5 | `Ragnarock` | SkyBlock | 2 | `client_chat_received`, `play_sound`, `render_gui_post` | planned |
-| 6 | `UltraRareBookAlert` | SkyBlock | 2 | `client_chat_received`, `set_title`/`add_toast` | planned |
-| 7 | `PartyCommands` | SkyBlock | 2 | `client_chat_received`, `core/party.rs`, `send_chat` | planned |
-| 8 | `CorpseProfit` | SkyBlock | 2 | `client_chat_received`, `core/prices.rs`, `config_files`, `Text` hover | planned |
+| 2 | `Clock` | SkyBlock | 2 | `client_chat_received` | coded |
+| 3 | `CpsCounter` | Render | 2 | `mouse_button_post`, `render_gui_post` | coded |
+| 4 | `SendCoords` | SkyBlock | 2 | `input_key`, `raycast`, `send_chat` | coded |
+| 5 | `Ragnarock` | SkyBlock | 2 | `play_sound`, `client_chat_received`, `set_title`, `play_local_sound`, `render_gui_post` | coded |
+| 6 | `UltraRareBookAlert` | SkyBlock | 2 | `screen_menu`, `menu_slot`, `screen_render_post`, `play_local_sound`, `chat_line` | coded |
+| 7 | `PartyCommands` | SkyBlock | 2 | `client_chat_received`, `core/party.rs`, `send_chat`, `chat_line_tagged` | coded |
+| 8 | `CorpseProfit` | SkyBlock | 2 | `client_chat_received`, `core/prices.rs`, `config_files`, `TextHover` | coded |
 | 9 | `ArmorStacks` | Kuudra | 3 | `core/protocol.rs` (actionbar), `client_chat_received`, `render_gui_post` | planned |
 | 10 | `KuudraP5Timer` | Kuudra | 3 | `core/protocol.rs` (bossbar), `client_chat_received`, `client_living_snapshot`, `render_gui_post` | planned |
 | 11 | `KuudraReminders` | Kuudra | 3 | `core/protocol.rs`, `client_chat_received`, `render_gui_post` | planned |
