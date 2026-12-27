@@ -45,5 +45,5 @@ Tracks all **31 registered modules** from Feet (`0.41.0`, Fabric 26.3) ported to
 | 27 | `ItemList` | SkyBlock | 5 | `screen_render_post`, `menu_slot_boxes`, `screen_exclusion_areas`, `item_tooltip`, `screen_char_typed_pre` | coded |
 | 28 | `DyePreview` | SkyBlock | 5 | `/feet dye`, `mod_screen_open`, `local_equipment`, `DrawContext::item_stack`, `http_get` (`DyeList`), `config_files` | coded |
 | 29 | `TimecharmGuide` | Rift | 5 | `core/repo.rs` (`RiftEffigies`), `client_chat_received`, `screen_render_post`, `screen_exclusion_areas`, `submit_custom_geometry` (`WorldDepth::Tested`), `config_files` | coded |
-| 30 | `PeachBlossom` | Render | 6 | `client_particle_added`, `register_particle_providers` | planned |
-| 31 | `LavaReplacement` | Render | 6 | `register_fluid_models` / pack asset override | planned |
+| 30 | `PeachBlossom` | Render | 6 | `register::particle_key` (`minecraft:cherry_leaves`), `add_particle`, `client_tick_post` | coded |
+| 31 | `LavaReplacement` | Render | 6 | `BlockPart::block_render_visibility`, `add_section_geometry`, `refresh_render_visibility` (zero mixins / portable) | coded |

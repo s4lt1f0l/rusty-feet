@@ -38,7 +38,9 @@ use features::kuudra::reminders::{
 use features::kuudra::{scan_kuudra_entities, worn_armor_stacks};
 use features::render::armor_hud::{self, DurabilityMode};
 use features::render::cps_counter::CpsState;
+use features::render::lava_replacement::{self, LavaReplaceConfig, WATER_TINT_ARGB};
 use features::render::mob_health_bars::{self, MobBarEntry, MobHealthBarsState};
+use features::render::peach_blossom::{self, PeachBlossomRng};
 use features::rift::crux_talisman::{CruxTalismanState, format_crux_hud, parse_crux_talisman_lore};
 use features::rift::dance_room::{DanceRoomState, DanceSoundEvent, classify_dance_sound};
 use features::rift::enigma_souls::{EnigmaSoulsState, is_enigma_unlock_chat};
@@ -81,19 +83,22 @@ use features::skyblock::ultra_rare_book_alert::{
     UltraRareState, detect_ultra_rare_slot, is_superpairs_title,
 };
 use mod_api::{
+    AddSectionGeometryEvent, BlockKey, BlockPart, BlockRenderVisibilityEvent,
     ClientBlockChangedEvent, ClientChatReceivedEvent, ClientConnectionInitEvent, ClientHost,
     ClientHttpResponseEvent, ClientLevelLoadEvent, ClientLevelUnloadEvent, ClientPacketEvent,
     ClientPacketSendEvent, ClientPlayerLoggingOutEvent, ClientTickPostEvent, Command, CommandEvent,
     ConfigFiles, EquipmentSlot, Flow, Hand, Hooks, HttpFailure, HttpOutcome, InputKeyEvent,
-    ItemTooltipEvent, KeyAction, KeyConflictContext, KeyRegistration, LoopContext, MenuSlotKind,
-    MouseButtonPostEvent, PlaySoundEvent, RegisterClientCommandsEvent, Registrar,
-    RegistrationContext, RenderGuiPostEvent, ScreenCharTypedPreEvent, ScreenClosingEvent,
-    ScreenExclusionAreasEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
-    ScreenRenderPostEvent, SoundPlay, SubmitCustomGeometryEvent, Text, TextHover, WorldDepth,
+    ItemTooltipEvent, KeyAction, KeyConflictContext, KeyRegistration, LightLayer, LoopContext,
+    MenuSlotKind, MouseButtonPostEvent, ParticleKey, ParticleOptions, PlaySoundEvent,
+    RegisterClientCommandsEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
+    ScreenCharTypedPreEvent, ScreenClosingEvent, ScreenExclusionAreasEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    SectionGeometry, SectionGeometryContext, SectionQuad, SoundPlay, SubmitCustomGeometryEvent,
+    Text, TextHover, WorldDepth,
 };
 use mod_api::text::{TextClick, TextStyle};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const MOD_ID: &str = "feet";
@@ -163,6 +168,7 @@ struct RuntimeState {
     item_list: ItemListState,
     dye_preview: DyePreviewState,
     timecharm: TimecharmGuideState,
+    peach_rng: PeachBlossomRng,
 }
 
 impl Default for RuntimeState {
@@ -224,6 +230,7 @@ impl Default for RuntimeState {
             item_list: ItemListState::default(),
             dye_preview: DyePreviewState::default(),
             timecharm: TimecharmGuideState::default(),
+            peach_rng: PeachBlossomRng::default(),
         }
     }
 }
@@ -595,6 +602,101 @@ fn dispatch_hit_actions(host: &mut dyn ClientHost, actions: Vec<HitIndicatorActi
     }
 }
 
+struct LavaVisibilityPart {
+    active: Arc<AtomicBool>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for LavaVisibilityPart {
+    fn block_render_visibility(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut BlockRenderVisibilityEvent,
+    ) {
+        event.hidden = self.active.load(Ordering::Acquire);
+    }
+}
+
+struct LavaWaterSectionGeometry {
+    lava_key: Arc<OnceLock<BlockKey>>,
+    active: Arc<AtomicBool>,
+}
+
+impl SectionGeometry for LavaWaterSectionGeometry {
+    fn add(&self, origin: [i32; 3], context: &mut dyn SectionGeometryContext) {
+        if !self.active.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(&lava_key) = self.lava_key.get() else {
+            return;
+        };
+        let mut quads: Vec<(&'static str, SectionQuad)> = Vec::new();
+        {
+            let level = context.level();
+            let [ox, oy, oz] = origin;
+            for y in 0..16_i32 {
+                for z in 0..16_i32 {
+                    for x in 0..16_i32 {
+                        let wp = [ox + x, oy + y, oz + z];
+                        if level.block_state(wp).block() != lava_key {
+                            continue;
+                        }
+                        let sky = level
+                            .brightness(LightLayer::Sky, [wp[0], wp[1] + 1, wp[2]])
+                            .clamp(0, 15) as u8;
+                        let blk = level
+                            .brightness(LightLayer::Block, [wp[0], wp[1] + 1, wp[2]])
+                            .clamp(0, 15) as u8;
+                        let light = [sky, blk];
+                        if level.block_state([wp[0], wp[1] + 1, wp[2]]).block() != lava_key {
+                            quads.push((
+                                "minecraft:block/water_still",
+                                SectionQuad {
+                                    positions: lava_replacement::water_top_quad_positions(
+                                        x as f32, y as f32, z as f32,
+                                    ),
+                                    uvs: [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+                                    color: WATER_TINT_ARGB,
+                                    light,
+                                    translucent: false,
+                                },
+                            ));
+                        }
+                        for dir in [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]] {
+                            let np = [wp[0] + dir[0], wp[1] + dir[1], wp[2] + dir[2]];
+                            if level.block_state(np).block() == lava_key {
+                                continue;
+                            }
+                            if level.fluid_state(np).is_some_and(|fs| !fs.is_empty()) {
+                                continue;
+                            }
+                            if let Some(positions) = lava_replacement::water_side_quad_positions(
+                                x as f32, y as f32, z as f32, dir,
+                            ) {
+                                quads.push((
+                                    "minecraft:block/water_flow",
+                                    SectionQuad {
+                                        positions,
+                                        uvs: [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+                                        color: WATER_TINT_ARGB,
+                                        light,
+                                        translucent: false,
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (sprite, quad) in quads {
+            if !context.add(sprite, quad) {
+                return;
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct Feet {
     state: Mutex<RuntimeState>,
@@ -608,6 +710,9 @@ struct Feet {
     current_client_tick: AtomicU64,
     last_wither_sound_tick: AtomicU64,
     fix_vampire_sound_spam: AtomicBool,
+    cherry_particle_key: Mutex<Option<ParticleKey>>,
+    lava_active: Arc<AtomicBool>,
+    lava_block_key: Arc<OnceLock<BlockKey>>,
 }
 
 impl Feet {
@@ -637,6 +742,30 @@ impl Hooks for Feet {
                 .category("Feet")
                 .context(KeyConflictContext::InGame),
         );
+        let cherry = r.particle_key("minecraft:cherry_leaves");
+        *self
+            .cherry_particle_key
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(cherry);
+        let lava = r.block_key("minecraft:lava");
+        let _ = self.lava_block_key.set(lava);
+        r.block_part(
+            lava,
+            LavaVisibilityPart {
+                active: Arc::clone(&self.lava_active),
+            },
+        );
+    }
+
+    fn add_section_geometry(
+        &self,
+        _context: &RegistrationContext,
+        event: &mut AddSectionGeometryEvent<'_>,
+    ) {
+        event.renderers.register(Arc::new(LavaWaterSectionGeometry {
+            lava_key: Arc::clone(&self.lava_block_key),
+            active: Arc::clone(&self.lava_active),
+        }));
     }
 
     fn register_client_commands(
@@ -3245,6 +3374,55 @@ impl Hooks for Feet {
         }
         if let Some(msg) = nav_msg {
             let _ = host.chat_line(Text::literal(msg));
+        }
+
+        // Phase 6: PeachBlossom particles & LavaReplacement visibility refresh
+        if playing && !host.is_paused() {
+            let (peach_params, want_lava) = {
+                let mut st = self.lock_state();
+                let peach = if st.config.module_enabled("peach_blossom", false) {
+                    let density = st
+                        .config
+                        .setting_number("peach_blossom", "density", 1.0, 60.0, 8.0)
+                        as usize;
+                    let radius = st
+                        .config
+                        .setting_number("peach_blossom", "radius", 2.0, 32.0, 12.0);
+                    let height = st
+                        .config
+                        .setting_number("peach_blossom", "height", 2.0, 24.0, 8.0);
+                    Some((density, radius, height, st.peach_rng.clone()))
+                } else {
+                    None
+                };
+                if peach.is_some() {
+                    st.peach_rng.next_u64();
+                }
+                let lava_cfg = LavaReplaceConfig {
+                    enabled: st.config.module_enabled("lava_replacement", false),
+                    everywhere: st.config.setting_bool("lava_replacement", "everywhere", true),
+                    in_kuudra: st.config.setting_bool("lava_replacement", "in_kuudra", false),
+                    in_dungeons: st.config.setting_bool("lava_replacement", "in_dungeons", false),
+                    in_crimson: st.config.setting_bool("lava_replacement", "in_crimson", false),
+                };
+                let want = lava_replacement::should_replace(&lava_cfg, st.location.current_area);
+                (peach, want)
+            };
+            if let Some((density, radius, height, mut rng)) = peach_params
+                && let Some(key) = *self
+                    .cherry_particle_key
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                && let Some(pp) = host.local_player().and_then(|p| p.entity().position(host))
+            {
+                let opts = ParticleOptions::simple(key);
+                for pos in peach_blossom::sample_petal_positions(pp, density, radius, height, &mut rng) {
+                    let _ = host.add_particle(&opts, pos, [0.0, 0.0, 0.0]);
+                }
+            }
+            if self.lava_active.swap(want_lava, Ordering::AcqRel) != want_lava {
+                host.refresh_render_visibility();
+            }
         }
 
         dispatch_ragnarock_actions(host, rag_actions);

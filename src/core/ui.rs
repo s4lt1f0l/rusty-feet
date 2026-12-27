@@ -969,6 +969,62 @@ pub const TIMECHARM_GUIDE_SETTINGS: &[FeetSettingSpec] = &[
     },
 ];
 
+pub const PEACH_BLOSSOM_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "density",
+        label: "Petals Per Tick",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 60.0,
+            step: 1.0,
+            default: 8.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "radius",
+        label: "Spawn Radius",
+        kind: SettingKind::Slider {
+            min: 2.0,
+            max: 32.0,
+            step: 1.0,
+            default: 12.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "height",
+        label: "Spawn Height",
+        kind: SettingKind::Slider {
+            min: 2.0,
+            max: 24.0,
+            step: 1.0,
+            default: 8.0,
+        },
+    },
+];
+
+pub const LAVA_REPLACEMENT_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "everywhere",
+        label: "Replace Everywhere",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "in_kuudra",
+        label: "In Kuudra",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "in_dungeons",
+        label: "In Dungeons",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "in_crimson",
+        label: "In Crimson Isle",
+        kind: SettingKind::Toggle { default: false },
+    },
+];
+
 pub const MODULES: &[ModuleSpec] = &[
     ModuleSpec {
         id: "click_gui",
@@ -1201,6 +1257,22 @@ pub const MODULES: &[ModuleSpec] = &[
         description: "All 8 Rift Timecharms tracker, Barry answers & Blood Effigies.",
         default_enabled: false,
         settings: TIMECHARM_GUIDE_SETTINGS,
+    },
+    ModuleSpec {
+        id: "peach_blossom",
+        name: "Peach Blossom",
+        category: Category::Render,
+        description: "Makes cherry blossom petals rain gently around you.",
+        default_enabled: false,
+        settings: PEACH_BLOSSOM_SETTINGS,
+    },
+    ModuleSpec {
+        id: "lava_replacement",
+        name: "Lava Replacement",
+        category: Category::Render,
+        description: "Replaces lava visuals with water texture (portable, zero mixins).",
+        default_enabled: false,
+        settings: LAVA_REPLACEMENT_SETTINGS,
     },
 ];
 
@@ -1770,11 +1842,11 @@ mod tests {
     #[test]
     fn filter_modules_by_category_and_search() {
         assert_eq!(filter_modules(Category::All, "").len(), MODULES.len());
-        assert_eq!(MODULES.len(), 29);
+        assert_eq!(MODULES.len(), 31);
         assert_eq!(filter_modules(Category::Ui, "").len(), 1);
         assert_eq!(filter_modules(Category::SkyBlock, "").len(), 13);
         assert_eq!(filter_modules(Category::Dungeon, "").len(), 2);
-        assert_eq!(filter_modules(Category::Render, "").len(), 3);
+        assert_eq!(filter_modules(Category::Render, "").len(), 5);
         assert_eq!(filter_modules(Category::Kuudra, "").len(), 4);
         assert_eq!(filter_modules(Category::Rift, "").len(), 6);
         assert_eq!(filter_modules(Category::All, "click").len(), 2);

@@ -1,0 +1,25 @@
+Feet-Horizon Third-Party Notice
+================================
+
+Feet-Horizon is licensed under the BSD 3-Clause License (see LICENSE).
+It is a native Rust port of Feet (BSD 3-Clause) for Horizon.
+
+Runtime data sources & behavioral references used by ported features:
+
+- SkyHanni (https://github.com/SkyHanniStudios/SkyHanni) — LGPL-2.1 reference for
+  island graph navigation, Rift helpers (Crux Talisman, Dance Room, Enigma Souls,
+  Mirrorverse Parkour, Vampire Slayer, Blood Effigies), and Lava Replacement behavior.
+- SkyHanni-REPO (https://github.com/hannibal002/SkyHanni-REPO, MIT License,
+  Copyright (c) 2022 hannibal2) — downloaded at runtime and cached in `feet/repo/`:
+  island graphs, DanceRoomInstructions, EnigmaSouls, Rift parkour courses, RiftEffigies.
+- Odin (https://github.com/odtheking/Odin, BSD 3-Clause License) — Dungeon room
+  matching data (`src/features/dungeon/rooms.json`) and waypoint format.
+- meowdding-repo (https://github.com/meowdding/meowdding-repo, MIT License) —
+  dye color list (`repo/skyocean/dyes.json`) downloaded at runtime for Dye Preview.
+- IQ (https://github.com/iqaddons/IQ, Apache License 2.0) — Kuudra 2nd supply
+  safespot coordinates.
+- Hypixel SkyBlock Wiki (https://hypixelskyblock.minecraft.wiki) — accessory family
+  and soulbound metadata (`src/features/skyblock/accessories.json`).
+
+Note: ItemList (`src/features/skyblock/item_list.rs`) is a clean native Rust
+implementation and does not copy any unlicensed third-party code.
