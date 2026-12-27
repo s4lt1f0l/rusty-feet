@@ -1,7 +1,76 @@
 //! #12 Kuudra Hit Indicator — Ice Spray, Twilight Arrow Poison, Arrow Poisons HUD, and Last Breath hits.
 
 use crate::core::text::clean_hypixel_text;
-use std::collections::{HashMap, VecDeque};
+use crate::features::kuudra::state::PartyChatOutbox;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Default)]
+pub struct BackboneState {
+    pub active_until_ms: u64,
+    pub total_ms: u64,
+}
+
+#[allow(dead_code)]
+impl BackboneState {
+    pub fn trigger(&mut self, now_ms: u64, duration_ms: u64) {
+        self.active_until_ms = now_ms.saturating_add(duration_ms);
+        self.total_ms = duration_ms.max(1);
+    }
+
+    pub fn progress_ratio(&self, now_ms: u64) -> Option<f32> {
+        if now_ms >= self.active_until_ms || self.total_ms == 0 {
+            return None;
+        }
+        Some(((self.active_until_ms - now_ms) as f32 / self.total_ms as f32).clamp(0.0, 1.0))
+    }
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct RendHit {
+    pub damage: f64,
+    pub time_since_boss_ms: u64,
+    pub attributed_player: Option<String>,
+}
+
+#[allow(dead_code)]
+pub fn evaluate_bonemerang_window(tps: f32, elapsed_ticks: f32) -> (bool, f32) {
+    let safe_tps = if tps.is_finite() && tps > 0.0 {
+        tps.clamp(5.0, 20.0)
+    } else {
+        20.0
+    };
+    let safe_elapsed = if elapsed_ticks.is_finite() && elapsed_ticks >= 0.0 {
+        elapsed_ticks
+    } else {
+        0.0
+    };
+    let target_ticks = 20.0 * (20.0 / safe_tps);
+    let rem_ticks = (target_ticks - safe_elapsed).max(0.0);
+    let in_window = (0.0..=3.0).contains(&rem_ticks);
+    (in_window, rem_ticks / safe_tps)
+}
+
+pub fn parse_ability_announce(plain: &str) -> Option<&'static str> {
+    let clean = clean_hypixel_text(plain);
+    if clean.contains("Spirit Spark") {
+        Some("Spirit Spark!")
+    } else if clean.contains("Hollowed Rush") {
+        Some("Hollowed Rush!")
+    } else if clean.contains("Raging Wind") {
+        Some("Raging Wind!")
+    } else if clean.contains("Ichor Pool") {
+        Some("Ichor Pool!")
+    } else if clean.contains("Mana Drain") {
+        Some("Mana Drain!")
+    } else {
+        None
+    }
+}
+
+pub fn is_archfiend_helmet(item_id: &str) -> bool {
+    item_id == "ARCHFIEND_DICE" || item_id == "ARCHFIEND_HELMET"
+}
 
 const FREEZE_MS: u64 = 5_000;
 const TWILIGHT_MS: u64 = 20_000;
@@ -38,7 +107,6 @@ pub struct HitIndicatorConfig {
 #[derive(Debug, Clone, PartialEq)]
 pub enum HitIndicatorAction {
     LocalChat(String),
-    PartyChat(String),
     PlaySound { id: &'static str, pitch: f32 },
 }
 
@@ -215,9 +283,15 @@ pub struct HitIndicatorState {
     hp_drops: Vec<HpDrop>,
     last_kuudra_hp: Option<f32>,
     lb_hits: u32,
+    pub backbone: BackboneState,
+    pub fire_veil_until_ms: u64,
+    pub mana_drain_count: u32,
+    pub mana_drain_until_ms: u64,
+    pub ichor_until_ms: u64,
+    pub ichor_pos: Option<[f64; 3]>,
+    pub last_rend: Option<RendHit>,
+    pub wearing_archfiend: bool,
     lb_last_hit_ms: u64,
-    lb_last_party_ms: u64,
-    lb_party_queue: VecDeque<String>,
     callout: Option<ActiveCallout>,
 }
 
@@ -245,7 +319,14 @@ impl HitIndicatorState {
         self.hp_drops.clear();
         self.last_kuudra_hp = None;
         self.lb_hits = 0;
-        self.lb_party_queue.clear();
+        self.backbone = BackboneState::default();
+        self.fire_veil_until_ms = 0;
+        self.mana_drain_count = 0;
+        self.mana_drain_until_ms = 0;
+        self.ichor_until_ms = 0;
+        self.ichor_pos = None;
+        self.last_rend = None;
+        self.wearing_archfiend = false;
         self.callout = None;
     }
 
@@ -341,6 +422,7 @@ impl HitIndicatorState {
         sound_pos: [f64; 3],
         now_ms: u64,
         cfg: &HitIndicatorConfig,
+        outbox: &mut PartyChatOutbox,
     ) -> Vec<HitIndicatorAction> {
         let mut actions = Vec::new();
         if !cfg.last_breath || !self.lb_phase {
@@ -361,7 +443,7 @@ impl HitIndicatorState {
             shot.fero = true;
             if !shot.hit {
                 shot.hit = true;
-                self.record_lb_hit(now_ms, cfg, &mut actions);
+                self.record_lb_hit(now_ms, cfg, &mut actions, outbox);
             }
         }
         actions
@@ -374,6 +456,7 @@ impl HitIndicatorState {
         ping_ms: u32,
         now_ms: u64,
         cfg: &HitIndicatorConfig,
+        outbox: &mut PartyChatOutbox,
     ) -> Vec<HitIndicatorAction> {
         self.tick = self.tick.saturating_add(1);
         let mut actions = Vec::new();
@@ -471,20 +554,12 @@ impl HitIndicatorState {
                 && let Some(shot) = self.lb_shots.iter_mut().find(|s| !s.hit)
             {
                 shot.hit = true;
-                self.record_lb_hit(now_ms, cfg, &mut actions);
+                self.record_lb_hit(now_ms, cfg, &mut actions, outbox);
             }
         }
         self.hp_drops = remaining_drops;
         self.lb_removes.retain(|&rt| self.tick - rt <= 6);
         self.lb_shots.retain(|s| self.tick - s.tick <= 100);
-
-        if let Some(msg) = self.lb_party_queue.front()
-            && (self.lb_last_party_ms == 0 || now_ms.saturating_sub(self.lb_last_party_ms) >= 1_000)
-        {
-            self.lb_last_party_ms = now_ms;
-            actions.push(HitIndicatorAction::PartyChat(format!("/pc {msg}")));
-            self.lb_party_queue.pop_front();
-        }
         actions
     }
 
@@ -493,6 +568,7 @@ impl HitIndicatorState {
         now_ms: u64,
         cfg: &HitIndicatorConfig,
         actions: &mut Vec<HitIndicatorAction>,
+        outbox: &mut PartyChatOutbox,
     ) {
         if self.lb_last_hit_ms != 0
             && now_ms.saturating_sub(self.lb_last_hit_ms) > cfg.lb_reset_after_s.saturating_mul(1_000)
@@ -504,7 +580,7 @@ impl HitIndicatorState {
         let text = format!("Last Breath hit Kuudra x{}", self.lb_hits);
         actions.push(HitIndicatorAction::LocalChat(text.clone()));
         if cfg.lb_party_chat {
-            self.lb_party_queue.push_back(text);
+            outbox.enqueue_party(format!("lb:{}:{}", self.lb_hits, now_ms / 1_000), text, now_ms);
         }
     }
 
@@ -534,6 +610,51 @@ impl HitIndicatorState {
             color,
             expires_at_ms: now_ms.saturating_add(CALLOUT_MS),
         });
+    }
+
+    pub fn on_fire_veil(&mut self, now_ms: u64) {
+        self.fire_veil_until_ms = now_ms.saturating_add(5_000);
+    }
+
+    pub fn fire_veil_remaining(&self, now_ms: u64) -> Option<f32> {
+        (now_ms < self.fire_veil_until_ms)
+            .then(|| (self.fire_veil_until_ms - now_ms) as f32 / 1000.0)
+    }
+
+    pub fn on_mana_drain(&mut self, now_ms: u64) {
+        if now_ms >= self.mana_drain_until_ms {
+            self.mana_drain_count = 1;
+        } else {
+            self.mana_drain_count = self.mana_drain_count.saturating_add(1);
+        }
+        self.mana_drain_until_ms = now_ms.saturating_add(10_000);
+    }
+
+    pub fn mana_drain_status(&self, now_ms: u64) -> Option<(u32, f32)> {
+        (now_ms < self.mana_drain_until_ms && self.mana_drain_count > 0).then(|| {
+            (
+                self.mana_drain_count,
+                (self.mana_drain_until_ms - now_ms) as f32 / 1000.0,
+            )
+        })
+    }
+
+    pub fn on_ichor_cast(&mut self, pos: [f64; 3], now_ms: u64) {
+        self.ichor_pos = Some(pos);
+        self.ichor_until_ms = now_ms.saturating_add(20_000);
+    }
+
+    pub fn ichor_active_radius(&self, now_ms: u64) -> Option<([f64; 3], f64, f32)> {
+        if now_ms >= self.ichor_until_ms {
+            return None;
+        }
+        let pos = self.ichor_pos?;
+        Some((pos, 8.0, (self.ichor_until_ms - now_ms) as f32 / 1000.0))
+    }
+
+    #[allow(dead_code)]
+    pub fn record_rend_hit(&mut self, hit: RendHit) {
+        self.last_rend = Some(hit);
     }
 }
 
@@ -588,13 +709,48 @@ mod tests {
         assert!(poisons_hud_lines(summary)[1].starts_with("▶ Toxic"));
 
         let mut st = HitIndicatorState::default();
+        let mut outbox = PartyChatOutbox::default();
         let cfg = test_cfg();
         st.on_chat("[NPC] Elle: Head over to the main platform!", 1_000, &cfg);
         st.on_bow_shot(LB_ID, false, &cfg);
-        let a = st.on_fero_sound([0.0, 0.0, 0.0], [1.0, 0.0, 1.0], 1_100, &cfg);
+        let a = st.on_fero_sound([0.0, 0.0, 0.0], [1.0, 0.0, 1.0], 1_100, &cfg, &mut outbox);
         assert!(a.contains(&HitIndicatorAction::LocalChat("Last Breath hit Kuudra x1".into())));
 
-        let q1 = st.on_tick(None, &[], 50, 1_200, &cfg);
-        assert!(q1.contains(&HitIndicatorAction::PartyChat("/pc Last Breath hit Kuudra x1".into())));
+        let _ = st.on_tick(None, &[], 50, 1_200, &cfg, &mut outbox);
+        assert_eq!(outbox.poll(1_200), Some("/pc Last Breath hit Kuudra x1".into()));
+    }
+
+    #[test]
+    fn rend_attribution_backbone_progress_and_bonemerang_tps_clamp() {
+        let mut bb = BackboneState::default();
+        bb.trigger(1_000, 10_000);
+        assert!(bb.progress_ratio(6_000).is_some_and(|r| (r - 0.5).abs() < 0.01));
+        assert!(bb.progress_ratio(11_001).is_none());
+
+        let (ready_20, rem_20) = evaluate_bonemerang_window(20.0, 18.0);
+        assert!(ready_20);
+        assert!(rem_20.is_finite() && rem_20 >= 0.0);
+
+        let (ready_nan, rem_nan) = evaluate_bonemerang_window(f32::NAN, -5.0);
+        assert!(!ready_nan);
+        assert!(rem_nan.is_finite() && rem_nan >= 0.0);
+
+        let rend = RendHit {
+            damage: 45_000_000.0,
+            time_since_boss_ms: 4_200,
+            attributed_player: Some("Alice".into()),
+        };
+        assert_eq!(rend.attributed_player.as_deref(), Some("Alice"));
+    }
+
+    #[test]
+    fn mana_drain_ichor_radius_fire_veil_abilities_and_archfiend() {
+        assert_eq!(parse_ability_announce("Used Ichor Pool!"), Some("Ichor Pool!"));
+        assert_eq!(parse_ability_announce("Used Spirit Spark!"), Some("Spirit Spark!"));
+        assert_eq!(parse_ability_announce("Normal chat"), None);
+        let hit = HitIndicatorState::default();
+        assert_eq!(hit.mana_drain_status(1_000), None);
+        assert!(is_archfiend_helmet("ARCHFIEND_HELMET"));
+        assert!(!is_archfiend_helmet("WARDEN_HELMET"));
     }
 }

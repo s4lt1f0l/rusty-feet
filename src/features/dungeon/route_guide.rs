@@ -6,7 +6,7 @@ use mod_api::{ConfigFiles, ConfigPath};
 use std::collections::{HashMap, HashSet};
 
 pub const WAYPOINTS_REL_PATH: &str = "feet/dungeon-waypoints.json";
-const ROOMS_JSON: &str = include_str!("rooms.json");
+use super::rooms_data::ROOMS_JSON;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoomType {

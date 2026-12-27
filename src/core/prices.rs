@@ -5,15 +5,17 @@ use crate::core::json::{JsonValue, parse_json, to_json_string};
 use mod_api::{ConfigFiles, ConfigPath};
 use std::collections::{HashMap, HashSet};
 
-pub const BAZAAR_URL: &str = "https://api.hypixel.net/v2/skyblock/bazaar";
+pub const BAZAAR_URL: &str = "https://lb.tricked.pro/lowestbins?type=bazaar";
+#[allow(dead_code)]
 pub const ITEMS_URL: &str = "https://api.hypixel.net/v2/resources/skyblock/items";
-pub const LOWEST_BINS_URL: &str = "https://lb.tricked.pro/lowestbins";
+pub const LOWEST_BINS_URL: &str = "https://lb.tricked.pro/lowestbins?type=auction";
 pub const COFLNET_BIN_URL_PREFIX: &str = "https://sky.coflnet.com/api/item/price/";
 pub const COFLNET_BIN_URL_SUFFIX: &str = "/bin";
 pub const COFLNET_BAZAAR_URL_PREFIX: &str = "https://sky.coflnet.com/api/bazaar/";
 pub const COFLNET_BAZAAR_URL_SUFFIX: &str = "/snapshot";
 
 const REFRESH_MS: u64 = 10 * 60 * 1000;
+const EMPTY_RETRY_MS: u64 = 15 * 1000;
 const AUCTION_TTL_MS: u64 = 5 * 60 * 1000;
 const AUCTION_RETRY_MS: u64 = 60 * 1000;
 const CACHE_REL_PATH: &str = "feet/prices-cache.json";
@@ -60,11 +62,34 @@ pub struct PriceStore {
 }
 
 impl PriceStore {
-    pub fn request_refresh(&mut self, now_ms: u64, force: bool, queue: &mut HttpQueue) -> bool {
-        if !force && self.last_refresh_ms != 0 && now_ms.saturating_sub(self.last_refresh_ms) < REFRESH_MS {
-            return false;
+    pub fn with_embedded_accessories() -> Self {
+        let mut store = Self::default();
+        store.seed_embedded_accessories();
+        store
+    }
+
+    pub fn seed_embedded_accessories(&mut self) {
+        let catalog = parse_embedded_accessories(
+            crate::features::skyblock::accessories_data::ACCESSORY_CATALOG_JSON,
+        );
+        for (id, info) in catalog {
+            self.item_ids.insert(id.clone());
+            self.accessories.entry(id).or_insert(info);
         }
-        self.last_refresh_ms = now_ms;
+    }
+
+    pub fn request_refresh(&mut self, now_ms: u64, force: bool, queue: &mut HttpQueue) -> bool {
+        if !force && self.last_refresh_ms != 0 {
+            let min_interval = if self.bazaar.is_empty() && self.lowest_bins.is_empty() {
+                EMPTY_RETRY_MS
+            } else {
+                REFRESH_MS
+            };
+            if now_ms.saturating_sub(self.last_refresh_ms) < min_interval {
+                return false;
+            }
+        }
+        self.last_refresh_ms = now_ms.max(1);
         if force {
             self.auction_cache.clear();
             self.bazaar_bulk_too_large = false;
@@ -74,9 +99,6 @@ impl PriceStore {
         any |= queue.enqueue(LOWEST_BINS_URL, HttpPurpose::LowestBins);
         if !self.bazaar_bulk_too_large {
             any |= queue.enqueue(BAZAAR_URL, HttpPurpose::BazaarBulk);
-        }
-        if self.item_ids.is_empty() && !self.items_bulk_too_large {
-            any |= queue.enqueue(ITEMS_URL, HttpPurpose::ItemsBulk);
         }
         any
     }
@@ -256,6 +278,12 @@ impl PriceStore {
                     self.cache_dirty = true;
                     return PriceUpdateOutcome::UpdatedBazaar(count);
                 }
+                if let Some(bz) = parse_tricked_bazaar(text) {
+                    let count = bz.len();
+                    self.bazaar = bz;
+                    self.cache_dirty = true;
+                    return PriceUpdateOutcome::UpdatedBazaar(count);
+                }
                 PriceUpdateOutcome::Ignored
             }
             HttpPurpose::ItemsBulk => {
@@ -388,6 +416,68 @@ fn first_order_price(summary: Option<&JsonValue>) -> f64 {
         .unwrap_or(0.0)
 }
 
+pub fn normalize_tricked_bazaar_id(id: &str) -> String {
+    if let Some(rest) = id.strip_prefix("ENCHANTED_BOOK-")
+        && let Some((name, lvl)) = rest.rsplit_once('-')
+    {
+        return format!("ENCHANTMENT_{name}_{lvl}");
+    }
+    id.to_owned()
+}
+
+pub fn parse_tricked_bazaar(raw: &str) -> Option<HashMap<String, f64>> {
+    let root = parse_json(raw).ok()?;
+    let entries = root.as_object()?;
+    let mut out = HashMap::with_capacity(entries.len());
+    for (id, val) in entries {
+        if let Some(p) = val.as_f64()
+            && p.is_finite()
+            && p > 0.0
+        {
+            out.insert(normalize_tricked_bazaar_id(id), p);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+pub fn parse_embedded_accessories(raw: &str) -> HashMap<String, AccessoryInfo> {
+    let Ok(root) = parse_json(raw) else {
+        return HashMap::new();
+    };
+    let Some(items) = root.as_array() else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::with_capacity(items.len());
+    for item in items {
+        let Some(id) = item.get("id").and_then(JsonValue::as_str) else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        out.insert(
+            id.to_owned(),
+            AccessoryInfo {
+                id: id.to_owned(),
+                name: item
+                    .get("name")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or(id)
+                    .to_owned(),
+                tier: item
+                    .get("tier")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("COMMON")
+                    .to_owned(),
+                obtainment: String::new(),
+                soulbound: item.get("sb").and_then(JsonValue::as_bool).unwrap_or(false),
+                can_recomb: item.get("rc").and_then(JsonValue::as_bool).unwrap_or(true),
+            },
+        );
+    }
+    out
+}
+
 pub fn parse_lowest_bins(raw: &str) -> Option<HashMap<String, f64>> {
     let root = parse_json(raw).ok()?;
     let entries = root.as_object()?;
@@ -468,22 +558,19 @@ pub fn parse_hypixel_items(raw: &str) -> Option<(HashSet<String>, HashMap<String
 }
 
 pub fn load_price_cache(files: &dyn ConfigFiles) -> PriceStore {
-    let Ok(path) = ConfigPath::new(CACHE_REL_PATH) else {
-        return PriceStore::default();
-    };
-    let Ok(bytes) = files.read(&path) else {
-        return PriceStore::default();
-    };
-    if bytes.len() > MAX_CACHE_BYTES {
-        return PriceStore::default();
-    }
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        return PriceStore::default();
-    };
-    match parse_json(text) {
-        Ok(value) => PriceStore::from_cache_json(&value),
-        Err(_) => PriceStore::default(),
-    }
+    let mut store = (|| {
+        let path = ConfigPath::new(CACHE_REL_PATH).ok()?;
+        let bytes = files.read(&path).ok()?;
+        if bytes.len() > MAX_CACHE_BYTES {
+            return None;
+        }
+        let text = std::str::from_utf8(&bytes).ok()?;
+        let value = parse_json(text).ok()?;
+        Some(PriceStore::from_cache_json(&value))
+    })()
+    .unwrap_or_default();
+    store.seed_embedded_accessories();
+    store
 }
 
 pub fn save_price_cache(files: &dyn ConfigFiles, store: &PriceStore) {
@@ -576,5 +663,48 @@ mod tests {
         let roundtripped = PriceStore::from_cache_json(&store.to_cache_json());
         assert_eq!(roundtripped.bazaar.get("TEST_BZ"), Some(&123.4));
         assert_eq!(roundtripped.lowest_bins.get("TEST_LBIN"), Some(&999.0));
+    }
+
+    #[test]
+    fn parses_tricked_bazaar_and_normalizes_books() {
+        assert_eq!(
+            normalize_tricked_bazaar_id("ENCHANTED_BOOK-ULTIMATE_WISE-5"),
+            "ENCHANTMENT_ULTIMATE_WISE_5"
+        );
+        assert_eq!(
+            normalize_tricked_bazaar_id("ENCHANTED_BOOK-SHARPNESS-7"),
+            "ENCHANTMENT_SHARPNESS_7"
+        );
+        assert_eq!(
+            normalize_tricked_bazaar_id("ESSENCE_WITHER"),
+            "ESSENCE_WITHER"
+        );
+
+        let raw = r#"{"ESSENCE_WITHER": 1900.5, "ENCHANTED_BOOK-ULTIMATE_CHIMERA-1": 120000000, "ZERO": 0}"#;
+        let bz = parse_tricked_bazaar(raw).expect("tricked bazaar parses");
+        assert_eq!(bz.get("ESSENCE_WITHER"), Some(&1900.5));
+        assert_eq!(bz.get("ENCHANTMENT_ULTIMATE_CHIMERA_1"), Some(&120_000_000.0));
+        assert!(!bz.contains_key("ZERO"));
+
+        let mut store = PriceStore::default();
+        assert_eq!(
+            store.on_http_response(
+                HttpPurpose::BazaarBulk,
+                Some(200),
+                Some(raw.as_bytes()),
+                false,
+                5_000,
+            ),
+            PriceUpdateOutcome::UpdatedBazaar(2)
+        );
+        assert_eq!(store.price_cached("ENCHANTMENT_ULTIMATE_CHIMERA_1"), Some(120_000_000.0));
+    }
+
+    #[test]
+    fn embedded_accessory_catalog_seeds_store() {
+        let store = PriceStore::with_embedded_accessories();
+        assert!(store.accessories.len() > 400);
+        assert!(store.item_ids.len() > 400);
+        assert!(store.accessories.contains_key("HEGEMONY_ARTIFACT"));
     }
 }

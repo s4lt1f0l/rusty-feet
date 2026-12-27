@@ -288,6 +288,53 @@ where
     })
 }
 
+pub fn resolve_chest_slot_reward(
+    sb_id: Option<&str>,
+    enchants: &[(String, i32)],
+    hover: &str,
+    count: u32,
+    prices: &PriceStore,
+) -> Result<ChestReward, Option<String>> {
+    if (sb_id.is_none() || sb_id == Some("ENCHANTED_BOOK"))
+        && let Some((ek, el)) = enchants.first()
+    {
+        let upper = ek.to_ascii_uppercase();
+        let key = enchant_rename(&upper);
+        let normal = format!("ENCHANTMENT_{key}_{el}");
+        let ult = format!("ENCHANTMENT_ULTIMATE_{key}_{el}");
+        let id = if prices.exists(&normal) {
+            normal
+        } else if prices.exists(&ult) {
+            ult
+        } else {
+            normal
+        };
+        return Ok(ChestReward {
+            id,
+            amount: count.max(1),
+            name: hover.to_owned(),
+        });
+    }
+    if let Some(id) = sb_id {
+        return Ok(ChestReward {
+            id: id.to_owned(),
+            amount: count.max(1),
+            name: hover.to_owned(),
+        });
+    }
+    if let Some(parsed) = parse_reward_line(hover, |id| prices.exists(id)) {
+        return Ok(parsed);
+    }
+    if !hover.is_empty()
+        && !hover.contains("Reroll")
+        && !hover.contains("Close")
+        && !hover.contains("Go Back")
+    {
+        return Err(Some(hover.to_owned()));
+    }
+    Err(None)
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct ChestPreview {
@@ -580,6 +627,40 @@ mod tests {
         assert_eq!(
             parse_reward_line("Lava Leech Shard x2", |_| false).map(|r| (r.id, r.amount)),
             Some(("SHARD_LAVA_LEECH".into(), 2))
+        );
+    }
+
+    #[test]
+    fn resolves_open_chest_enchanted_book_and_essence_slots() {
+        let mut prices = PriceStore::default();
+        prices
+            .bazaar
+            .insert("ENCHANTMENT_ULTIMATE_WISE_1".into(), 22_000.0);
+        assert_eq!(
+            resolve_chest_slot_reward(
+                Some("ENCHANTED_BOOK"),
+                &[("ultimate_wise".into(), 1)],
+                "Enchanted Book",
+                1,
+                &prices,
+            ),
+            Ok(ChestReward {
+                id: "ENCHANTMENT_ULTIMATE_WISE_1".into(),
+                amount: 1,
+                name: "Enchanted Book".into(),
+            })
+        );
+        assert_eq!(
+            resolve_chest_slot_reward(None, &[], "Wither Essence x45", 1, &prices),
+            Ok(ChestReward {
+                id: "ESSENCE_WITHER".into(),
+                amount: 45,
+                name: "Wither Essence".into(),
+            })
+        );
+        assert_eq!(
+            resolve_chest_slot_reward(None, &[], "Close", 1, &prices),
+            Err(None)
         );
     }
 

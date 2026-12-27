@@ -196,6 +196,210 @@ pub const KUUDRA_HIT_ALERT_HUD: HudSpec = HudSpec {
     preview_text: "FROZEN!\nIce Spray · 5s",
 };
 
+pub const KUUDRA_SUPPLY_PROGRESS_HUD: HudSpec = HudSpec {
+    id: "kuudra_supply_progress",
+    title: "Kuudra Supply Progress",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.26,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Supplies: 3/6\nAvg Pickup: 11.4s\n  Player 10.2s",
+};
+
+pub const KUUDRA_CRATE_PRIORITY_HUD: HudSpec = HudSpec {
+    id: "kuudra_crate_priority",
+    title: "Kuudra Crate Priority",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.36,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Next Crate: #1 (14m)\n#2 (28m)",
+};
+
+pub const KUUDRA_PICKUP_BAR_HUD: HudSpec = HudSpec {
+    id: "kuudra_pickup_bar",
+    title: "Kuudra Pickup Bar",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.58,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Pickup [██████░░░░] 60%",
+};
+
+pub const KUUDRA_SUPPLY_ALERT_HUD: HudSpec = HudSpec {
+    id: "kuudra_supply_alerts",
+    title: "Kuudra Supply Alerts",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.18,
+        scale: 1.2,
+        enabled: true,
+    },
+    preview_text: "ALREADY PICKING!\nSwitch to another supply",
+};
+
+pub const KUUDRA_PEARL_HUD: HudSpec = HudSpec {
+    id: "kuudra_pearl_hud",
+    title: "Kuudra Pearl Timer",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.32,
+        scale: 1.2,
+        enabled: true,
+    },
+    preview_text: "Pearl: THROW NOW (2.0t / 0.10s)",
+};
+
+pub const KUUDRA_BUILD_HUD: HudSpec = HudSpec {
+    id: "kuudra_build_hud",
+    title: "Kuudra Build Progress",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.44,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Build: 64% | Fresh: 2\nETA: 9.0s",
+};
+
+pub const KUUDRA_FRESH_HUD: HudSpec = HudSpec {
+    id: "kuudra_fresh_hud",
+    title: "Kuudra Fresh Countdown",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.42,
+        scale: 1.3,
+        enabled: true,
+    },
+    preview_text: "FRESH 6.4s",
+};
+
+pub const KUUDRA_HP_HUD: HudSpec = HudSpec {
+    id: "kuudra_hp_hud",
+    title: "Kuudra HP",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.06,
+        scale: 1.1,
+        enabled: true,
+    },
+    preview_text: "Kuudra: 75.0% (38m)",
+};
+
+pub const KUUDRA_DIRECTION_HUD: HudSpec = HudSpec {
+    id: "kuudra_direction_hud",
+    title: "Kuudra Direction",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.12,
+        scale: 1.5,
+        enabled: true,
+    },
+    preview_text: "FRONT",
+};
+
+pub const KUUDRA_BACKBONE_HUD: HudSpec = HudSpec {
+    id: "kuudra_backbone_hud",
+    title: "Kuudra Backbone",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.84,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Backbone [█████░░░░░] 50%",
+};
+
+pub const KUUDRA_FIRE_VEIL_HUD: HudSpec = HudSpec {
+    id: "kuudra_fire_veil_hud",
+    title: "Fire Veil Timer",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.66,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Fire Veil: 3.4s",
+};
+
+pub const KUUDRA_MOUNT_HUD: HudSpec = HudSpec {
+    id: "kuudra_mount_hud",
+    title: "Kuudra Mount Timer",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.69,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Mount: 4.1s",
+};
+
+pub const KUUDRA_MANA_DRAIN_HUD: HudSpec = HudSpec {
+    id: "kuudra_mana_drain_hud",
+    title: "Mana Drain Stacks",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.89,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Mana Drain: 3 stacks",
+};
+
+pub const KUUDRA_SPLITS_HUD: HudSpec = HudSpec {
+    id: "kuudra_splits_hud",
+    title: "Kuudra Splits",
+    default_pos: HudPosition {
+        rx: 0.86,
+        ry: 0.25,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "T5 · 1:25\nSup: 20.0s\nBld: 20.0s",
+};
+
+pub const KUUDRA_PROFIT_HUD: HudSpec = HudSpec {
+    id: "kuudra_profit_hud",
+    title: "Kuudra Profit Tracker",
+    default_pos: HudPosition {
+        rx: 0.86,
+        ry: 0.45,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Profit: 24.5M (3 runs)\nRate: 49.0M/hr",
+};
+
+pub const KUUDRA_CHEST_COUNTER_HUD: HudSpec = HudSpec {
+    id: "kuudra_chest_counter_hud",
+    title: "Kuudra Chest Counter",
+    default_pos: HudPosition {
+        rx: 0.86,
+        ry: 0.56,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Chests: 12/60",
+};
+
+pub const KUUDRA_NOTIF_HUD: HudSpec = HudSpec {
+    id: "kuudra_notif_hud",
+    title: "Kuudra Phase Notifications",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.16,
+        scale: 1.2,
+        enabled: true,
+    },
+    preview_text: "Ballista ready — STUN!",
+};
+
 pub const NAV_HUD: HudSpec = HudSpec {
     id: "navigation",
     title: "Navigation",
@@ -332,6 +536,23 @@ pub const ALL_HUDS: &[HudSpec] = &[
     KUUDRA_HITS_HUD,
     ARROW_POISONS_HUD,
     KUUDRA_HIT_ALERT_HUD,
+    KUUDRA_SUPPLY_PROGRESS_HUD,
+    KUUDRA_CRATE_PRIORITY_HUD,
+    KUUDRA_PICKUP_BAR_HUD,
+    KUUDRA_SUPPLY_ALERT_HUD,
+    KUUDRA_PEARL_HUD,
+    KUUDRA_BUILD_HUD,
+    KUUDRA_FRESH_HUD,
+    KUUDRA_HP_HUD,
+    KUUDRA_DIRECTION_HUD,
+    KUUDRA_BACKBONE_HUD,
+    KUUDRA_FIRE_VEIL_HUD,
+    KUUDRA_MOUNT_HUD,
+    KUUDRA_MANA_DRAIN_HUD,
+    KUUDRA_SPLITS_HUD,
+    KUUDRA_PROFIT_HUD,
+    KUUDRA_CHEST_COUNTER_HUD,
+    KUUDRA_NOTIF_HUD,
     NAV_HUD,
     CORPSE_PATH_HUD,
     CRUX_HUD,

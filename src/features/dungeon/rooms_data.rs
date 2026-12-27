@@ -1,4 +1,6 @@
-[
+//! Embedded dungeon room lookup table (stored as `.rs` so Horizon Launcher native-build staging includes it).
+
+pub(super) const ROOMS_JSON: &str = r#"[
   {
     "name": "Admin",
     "type": "NORMAL",
@@ -1464,4 +1466,4 @@
     "maxSecrets": 1,
     "shape": "1x1"
   }
-]
+]"#;

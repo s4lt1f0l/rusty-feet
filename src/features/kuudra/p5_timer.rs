@@ -1,7 +1,104 @@
 //! #10 Kuudra P5 Timer — lair countdown, terracotta danger zone, and Solo DPS tracker.
 
 use crate::core::text::clean_hypixel_text;
+use crate::features::kuudra::state::PartyChatOutbox;
 use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KuudraDirection {
+    Front,
+    Back,
+    Left,
+    Right,
+}
+
+impl KuudraDirection {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Front => "FRONT",
+            Self::Back => "BACK",
+            Self::Left => "LEFT",
+            Self::Right => "RIGHT",
+        }
+    }
+
+    pub const fn color(self) -> u32 {
+        match self {
+            Self::Front => 0x55FF55,
+            Self::Back => 0xFF5555,
+            Self::Left => 0x55FFFF,
+            Self::Right => 0xFFAA00,
+        }
+    }
+}
+
+pub fn kuudra_direction(pos: [f64; 3]) -> KuudraDirection {
+    let dx = pos[0] - (-102.0);
+    let dz = pos[2] - (-106.0);
+    if dx.abs() >= dz.abs() {
+        if dx >= 0.0 {
+            KuudraDirection::Right
+        } else {
+            KuudraDirection::Left
+        }
+    } else if dz >= 0.0 {
+        KuudraDirection::Back
+    } else {
+        KuudraDirection::Front
+    }
+}
+
+pub fn kuudra_hp_summary(hp: f32, max_hp: f32) -> (f32, u32) {
+    let safe_max = if max_hp.is_finite() && max_hp > 0.0 {
+        max_hp
+    } else {
+        100_000.0
+    };
+    let pct = if hp.is_finite() {
+        (hp / safe_max * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let color = if pct > 50.0 {
+        0xFF55_FF55
+    } else if pct > 25.0 {
+        0xFFFF_AA00
+    } else {
+        0xFFFF_5555
+    };
+    (pct, color)
+}
+
+pub fn kuudra_distance(player_pos: [f64; 3], kuudra_pos: [f64; 3]) -> f64 {
+    let dx = player_pos[0] - kuudra_pos[0];
+    let dy = player_pos[1] - kuudra_pos[1];
+    let dz = player_pos[2] - kuudra_pos[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+pub fn predicted_kuudra_bbox(
+    bbox: [[f64; 3]; 2],
+    vel: [f64; 3],
+    lookahead_ticks: f64,
+) -> [[f64; 3]; 2] {
+    let t = if lookahead_ticks.is_finite() {
+        lookahead_ticks.clamp(0.0, 20.0)
+    } else {
+        0.0
+    };
+    [
+        [
+            bbox[0][0] + vel[0] * t,
+            bbox[0][1] + vel[1] * t,
+            bbox[0][2] + vel[2] * t,
+        ],
+        [
+            bbox[1][0] + vel[0] * t,
+            bbox[1][1] + vel[1] * t,
+            bbox[1][2] + vel[2] * t,
+        ],
+    ]
+}
 
 const DROP_TICKS: i64 = 100;
 const RISE_TICKS: i64 = 97;
@@ -425,6 +522,12 @@ impl P5TimerState {
         let dps = f64::from((s.start_hp - s.hp).max(0.0)) * P5_HP_SCALE / (ticks / 20.0);
         Some(format!("Solo DPS {} {:.2}M/s", s.name, dps / 1e6))
     }
+
+    pub fn solo_announced(&mut self, outbox: &mut PartyChatOutbox, now_ms: u64) {
+        if let Some(s) = &self.solo {
+            outbox.enqueue_party("solo_alert", format!("SOLO! ({})", s.name), now_ms);
+        }
+    }
 }
 
 fn is_name(s: &str) -> bool {
@@ -495,5 +598,33 @@ mod tests {
         st.track_solo(&["Me".into()], Some("Me"), Some((1, 24_000.0)), 2_000);
         let text = st.solo_text(2_000).expect("solo");
         assert!(text.contains("Solo DPS Me 9.60M/s"));
+    }
+
+    #[test]
+    fn direction_quadrants_hp_distance_predicted_bbox_and_solo_announce() {
+        assert_eq!(kuudra_direction([-102.0, 80.0, -140.0]), KuudraDirection::Front);
+        assert_eq!(kuudra_direction([-102.0, 80.0, -70.0]), KuudraDirection::Back);
+        assert_eq!(kuudra_direction([-140.0, 80.0, -106.0]), KuudraDirection::Left);
+        assert_eq!(kuudra_direction([-60.0, 80.0, -106.0]), KuudraDirection::Right);
+
+        let (pct, col) = kuudra_hp_summary(20_000.0, 100_000.0);
+        assert!((pct - 20.0).abs() < 0.01);
+        assert_eq!(col, 0xFFFF_5555);
+        assert!((kuudra_distance([0.0, 0.0, 0.0], [3.0, 4.0, 0.0]) - 5.0).abs() < 1e-6);
+
+        let pred = predicted_kuudra_bbox([[0.0, 0.0, 0.0], [2.0, 2.0, 2.0]], [0.5, 0.0, -0.5], 4.0);
+        assert_eq!(pred, [[2.0, 0.0, -2.0], [4.0, 2.0, 0.0]]);
+
+        let mut st = P5TimerState::default();
+        let mut outbox = PartyChatOutbox::default();
+        st.on_chat(RUN_START, Some("Me"), true);
+        st.on_chat(FINAL_STAGE, Some("Me"), true);
+        st.on_chat("Bob was FINAL KILLED by Kuudra!", Some("Me"), true);
+        st.on_player_pos([0.0, 70.0, 0.0], 900, true);
+        st.on_player_pos([0.0, 6.0, 0.0], 950, true);
+        st.track_solo(&["Me".into()], Some("Me"), Some((1, 25_000.0)), 1_000);
+        st.track_solo(&["Me".into()], Some("Me"), Some((1, 25_000.0)), 1_050);
+        st.solo_announced(&mut outbox, 1_100);
+        assert_eq!(outbox.poll(1_100), Some("/pc SOLO! (Me)".into()));
     }
 }

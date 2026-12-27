@@ -20,7 +20,8 @@ Client-side Hypixel SkyBlock utility mod for **Horizon** (Minecraft 26.4.1 in Ru
 
 - Stay **visual / informational only**. Never rotate the camera, press keys, click, use items, move the player, or send/forge game packets on the player's behalf.
 - Chat/commands are sent only on explicit user action, one message per action.
-- Through-wall rendering (ESP, tracers, highlights), hidden-info displays, and danger zones are gray areas — ask the user before building one.
+- **Explicit user-approved Kuudra exception (Q7=C, 2026-12-27):** Opt-in Kuudra modules under `Category::Kuudra` may expose automated `/pc` callouts, Kuudra Auto Requeue, local Shitter List / Party Finder auto-kick, local input blockers (Pickobulus, Atomsplit, Boss Jump yielding on Danger Zone, Lava Teleport, Menu Slot, Cannon Auto Close), and 1-press Shop Keybinds / Middle-Click Shop. All new Kuudra modules and opt-in automation toggles **default off**, and automated chat/commands route through the shared `PartyChatOutbox` (`>= 1,000 ms` minimum gap + key dedup). **Auto GFS remains excluded.**
+- Through-wall rendering (ESP, tracers, highlights), hidden-info displays, and danger zones are gray areas — ask the user before building one (Kuudra 3D defaults approved per Q8 with per-module `through_walls` toggle).
 
 ## Architecture & Coding Rules
 
@@ -50,3 +51,4 @@ cargo horizon-mod check target/horizon-mod/feet.hmod
 Local project skills in `.agents/skills/`:
 - `port-mod-to-horizon` (from `horizon-rust/horizon`) — Horizon porting workflow, `PORT.md` tracking, SDK verification.
 - `rust-skills` (from `leonardomso/rust-skills`) — idiomatic Rust rules and Microsoft Pragmatic Rust Guidelines.
+- YOU MUST ASK TO CLARIFY MY INTENTION BEFORE DOING ANYTHING

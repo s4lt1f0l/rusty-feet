@@ -1,6 +1,7 @@
 //! #11 Kuudra Reminders — 2nd supply safespot, Hollow swap, build pile, eaten timer, stomach HP.
 
 use crate::core::text::clean_hypixel_text;
+use crate::features::kuudra::state::KuudraPhase;
 
 const SUPPLY_START: &str = "Head over to the main platform";
 const BUILD_START: &str = "Great work collecting my supplies";
@@ -219,6 +220,7 @@ pub struct KuudraRemindersState {
     dispatched: Option<Pile>,
     target: Option<(&'static str, [f64; 3])>,
     target_since_ms: u64,
+    mount_until_ms: u64,
     build_pre: Option<Pre>,
     pre_build_until_ms: u64,
     can_be_eaten: bool,
@@ -415,6 +417,33 @@ impl KuudraRemindersState {
     pub fn active_supply_target(&self) -> Option<(&'static str, [f64; 3])> {
         self.target
     }
+
+    #[allow(dead_code)]
+    pub fn arm_mount_timer(&mut self, now_ms: u64, duration_ms: u64) {
+        self.mount_until_ms = now_ms.saturating_add(duration_ms);
+    }
+
+    pub fn mount_timer_remaining(&self, now_ms: u64) -> Option<f32> {
+        (now_ms < self.mount_until_ms).then(|| (self.mount_until_ms - now_ms) as f32 / 1000.0)
+    }
+
+    #[allow(dead_code)]
+    pub fn stun_reminder_active(&self, phase: KuudraPhase, build_pct: f32) -> bool {
+        phase == KuudraPhase::Stun || (phase == KuudraPhase::Build && build_pct >= 90.0)
+    }
+
+    pub fn fast_dps_warning(&self, phase: KuudraPhase, kuudra_hp_pct: f32) -> bool {
+        matches!(phase, KuudraPhase::Dps | KuudraPhase::BossP4)
+            && kuudra_hp_pct.is_finite()
+            && (25.0..=45.0).contains(&kuudra_hp_pct)
+    }
+}
+
+pub fn is_tuxedo_chestplate(item_id: &str) -> bool {
+    matches!(
+        item_id,
+        "CHEAP_TUXEDO_CHESTPLATE" | "FANCY_TUXEDO_CHESTPLATE" | "ELEGANT_TUXEDO_CHESTPLATE"
+    )
 }
 
 #[cfg(test)]
@@ -453,5 +482,24 @@ mod tests {
         assert!(is_in_stomach([-161.0, 49.0, -186.0]));
         assert!(!is_in_stomach([-100.0, 78.0, -100.0]));
         assert_eq!(format_stomach_hp(75_000.0), "❤ 75,000 (75.0%)");
+    }
+
+    #[test]
+    fn stun_reminder_mount_timer_fast_dps_and_tux_warning() {
+        let mut st = KuudraRemindersState::default();
+        assert!(!st.stun_reminder_active(KuudraPhase::Build, 50.0));
+        assert!(st.stun_reminder_active(KuudraPhase::Build, 95.0));
+        assert!(st.stun_reminder_active(KuudraPhase::Stun, 100.0));
+
+        st.arm_mount_timer(1_000, 5_000);
+        assert!(st.mount_timer_remaining(3_000).is_some_and(|r| (r - 3.0).abs() < 0.05));
+        assert!(st.mount_timer_remaining(6_001).is_none());
+
+        assert!(st.fast_dps_warning(KuudraPhase::Dps, 35.0));
+        assert!(!st.fast_dps_warning(KuudraPhase::Idle, 35.0));
+        assert!(!st.fast_dps_warning(KuudraPhase::Dps, 80.0));
+
+        assert!(is_tuxedo_chestplate("ELEGANT_TUXEDO_CHESTPLATE"));
+        assert!(!is_tuxedo_chestplate("TERROR_CHESTPLATE"));
     }
 }

@@ -1,7 +1,7 @@
 # Feet-Horizon — Project Memory
 
 - **Current Version:** `0.1.0` (Phase 1A **done**; Phases 1B–6 **coded, tests + portable build pass**, **not yet native-built/tested in game**)
-- **Porting Plan:** [PORT_PLAN.md](PORT_PLAN.md) · **Port Ledger:** [PORT.md](PORT.md) (all 31 modules tracked; **1 done, 30 coded, 0 planned**)
+- **Porting Plan:** [PORT_PLAN.md](PORT_PLAN.md) · **Port Ledger:** [PORT.md](PORT.md) (all 36 modules tracked; **2 done, 34 coded, 0 planned** — 9 under `Category::Kuudra`)
 - **Strategy:** **Option A — 100% Portable** (`horizon-mod-api` only, zero `[[native.mixin]]` unless approved; Phases 1 → 6 in order; 1 commit + push per phase to `origin main`).
 - **Pinned Horizon Build:** `nightly-2026-12-25-0342a42` (MC `26.4.1`, commit `0342a42bd8279d6d5ba4b06ef6f3271b797f5667`, mixins `4b21053b491513f3991272cca1898e39889de06c`)
 - **Upstream Fabric Repo:** `C:\Users\Admin\Documents\Projects\Feet` (`0.41.0`, untouched)
@@ -34,15 +34,28 @@
   - Registered both modules under `Category::Render` in `src/core/ui.rs` (**31/31 modules total**).
   - Added [NOTICE](NOTICE) with third-party attributions alongside BSD 3-Clause `LICENSE`.
 
-## Verification Results (Phase 6)
+## Kuudra Suite (IQ & Phantom Addons Port — 6 Slices, 45 In-Scope Features)
 
-- `cargo test`: **97/97 passed** (0 failed, 0 doc-tests)
+Ported per [spec](docs/superpowers/specs/2026-12-27-kuudra-suite-design.md) and [plan](docs/superpowers/plans/2026-12-27-kuudra-suite.md) (all new modules & opt-in automation toggles default off; **Auto GFS excluded**; 100% portable, zero mixins).
+
+- **Slice 1 — State, Waypoints, `#32 KuudraSupplies` (`coded`):** `state.rs` (`KuudraTier`, `KuudraPhase`, `KuudraRunState`, `PartyChatOutbox` with `>= 1,000 ms` gap + key dedup + `enqueue_party` `/pc ` prefix), `waypoints_data.rs` (`feet/kuudra-waypoints.json`), `supplies.rs`, extended `scan_kuudra_world`, 4 HUDs, `/feet kuudra reload`.
+- **Slice 2 — `#33 KuudraPearls` (`coded`):** `pearls.rs` (TPS-clamped/ping-compensated throw countdown, double-pearl 400 ms warning, cancel offset, phase-gated etherwarp targets, waypoint lines), `KUUDRA_PEARL_HUD`.
+- **Slice 3 — `#34 KuudraBuild` (`coded`):** `build.rs` (pile color progression, ETA, Fresh timers/highlights/party msg, Elle highlight & dialogue filter, ballista sound replacement via `render_living_tint`, `render_name_tag`, `play_sound`), 2 HUDs.
+- **Slice 4 — Extended `#10 KuudraP5Timer`, `#11 KuudraReminders`, `#12 KuudraHitIndicator` (`coded`):** Kuudra HP/direction/distance/predicted bbox, right peak block, solo announce; mount timer, stun reminder, fast DPS & tuxedo warnings, stun/DPS/skip waypoints; Backbone/Bonemerang, ability announce, Fire Veil, Mana Drain, Ichor radius, Archfiend helmet; 6 HUDs.
+- **Slice 5 — `#35 KuudraTrackers` (`coded`):** `trackers.rs` (split PBs `feet/kuudra-splits-pb.json`, profit tracker `feet/kuudra-profit.json` hooked into Croesus, 60-cap chest counter `feet/kuudra-chests.json` with tab sync & party reminder, phase notifications), 4 HUDs, `/feet kuudra pb|chests|profit reset`.
+- **Slice 6 — `#36 KuudraQol` (`coded`):** `qol.rs` (shop cleaner via `set_screen_slot`, opt-in 1-press shop keybinds & middle-click shop via `MenuClick::Pickup`, phase-gated input blockers for Pickobulus, Atomsplit, Boss Jump **always yielding on Danger Zone**, Lava Teleport, Menu Slot via `MenuSlotKind::Player`, Cannon Auto Close via `close_screen`, cannon hitboxes, boss bar/title/explosion hiders, armor-stand name-tag hider, local Shitter List `feet/kuudra-shitter-list.json` + PF lore highlight + optional auto-kick, Kuudra Auto Requeue), `/feet kuudra shitter`.
+
+## Verification Results (Kuudra Suite Complete)
+
+- `cargo test`: **135/135 passed** (0 failed, 0 doc-tests)
 - `cargo clippy --all-targets -- -D warnings`: **0 warnings, 0 errors** in `feet` (1 upstream warning in `horizon-simd`)
-- `cargo horizon-mod check --uses`: **passed** (**878 API items, 31 hooks**, **`Nightly compatibility: portable`**)
-- `cargo horizon-mod build`: **passed** (`target/horizon-mod/feet.hmod`, **`Nightly compatibility: portable`**)
+- `cargo horizon-mod check --uses`: **passed** (**997 API items, 38 hooks**, **`Nightly compatibility: portable`**)
+- `cargo horizon-mod build`: **built** (`target/horizon-mod/feet.hmod`, **`Nightly compatibility: portable`**; upstream Windows MSVC self-check error only)
 - `horizon-launcher native-build`: **not run** (awaiting explicit user approval per `AGENTS.md`).
 
 ## Notes & Gotchas
+
+- **Armor stands in Horizon `0342a42`:** `render_living_pre` and `render_non_living_pre` are not invoked for `minecraft:armor_stand` (documented on `render_non_living_pre`), so armor-stand hiding hides their name tags via `render_name_tag`.
 
 - **Client equipment & effects:** use `host.local_equipment(EquipmentSlot::{Head,Chest,Legs,Feet})` and `host.living(player.entity()).and_then(|l| l.effects(host))`.
 - **No Cargo env vars in `native-build`:** use explicit `MOD_VERSION = "0.1.0"`.

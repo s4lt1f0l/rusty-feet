@@ -22,6 +22,15 @@ pub enum FeetCommand {
     RoutesReload,
     EnigmaMark,
     EnigmaReset,
+    KuudraReload,
+    KuudraPb(Option<String>),
+    KuudraChestsShow,
+    KuudraChestsSet(u32),
+    KuudraChestsReset,
+    KuudraProfitReset { lifetime: bool },
+    KuudraShitterAdd { name: String, reason: String },
+    KuudraShitterRemove(String),
+    KuudraShitterList,
     NavOpen,
     NavStop,
     NavSkip,
@@ -83,6 +92,7 @@ pub fn parse_command_line(line: &str) -> Option<FeetCommand> {
             Some("reset") => Some(FeetCommand::EnigmaReset),
             _ => Some(FeetCommand::Help),
         },
+        "kuudra" => parse_kuudra(&args[1..]),
         _ => Some(FeetCommand::Help),
     }
 }
@@ -156,6 +166,53 @@ fn parse_corpse(args: &[&str]) -> Option<FeetCommand> {
         }
     }
     Some(FeetCommand::Help)
+}
+
+fn parse_kuudra(args: &[&str]) -> Option<FeetCommand> {
+    let Some(&sub) = args.first() else {
+        return Some(FeetCommand::Help);
+    };
+    match sub.to_ascii_lowercase().as_str() {
+        "reload" => Some(FeetCommand::KuudraReload),
+        "pb" => Some(FeetCommand::KuudraPb(args.get(1).map(|s| (*s).to_owned()))),
+        "chests" => match args.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+            None => Some(FeetCommand::KuudraChestsShow),
+            Some("reset") => Some(FeetCommand::KuudraChestsReset),
+            Some("set") => args
+                .get(2)
+                .and_then(|s| s.parse::<u32>().ok())
+                .map(FeetCommand::KuudraChestsSet)
+                .or(Some(FeetCommand::Help)),
+            _ => Some(FeetCommand::Help),
+        },
+        "profit" => {
+            if args.len() >= 3 && args[1].eq_ignore_ascii_case("reset") {
+                if args[2].eq_ignore_ascii_case("lifetime") {
+                    return Some(FeetCommand::KuudraProfitReset { lifetime: true });
+                }
+                if args[2].eq_ignore_ascii_case("session") {
+                    return Some(FeetCommand::KuudraProfitReset { lifetime: false });
+                }
+            }
+            Some(FeetCommand::Help)
+        }
+        "shitter" => match args.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("list") | None => Some(FeetCommand::KuudraShitterList),
+            Some("remove") => args
+                .get(2)
+                .map(|n| FeetCommand::KuudraShitterRemove((*n).to_owned()))
+                .or(Some(FeetCommand::Help)),
+            Some("add") => args
+                .get(2)
+                .map(|n| FeetCommand::KuudraShitterAdd {
+                    name: (*n).to_owned(),
+                    reason: args[3..].join(" "),
+                })
+                .or(Some(FeetCommand::Help)),
+            _ => Some(FeetCommand::Help),
+        },
+        _ => Some(FeetCommand::Help),
+    }
 }
 
 #[cfg(test)]

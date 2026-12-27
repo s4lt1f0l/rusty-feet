@@ -1,7 +1,12 @@
 //! Shared SkyBlock item metadata helpers (pure parsing + thin `mod_api` adapters).
 
-use crate::core::text::strip_control_codes;
-use mod_api::{ClientHost, ItemStack, Tag};
+use crate::core::text::{parse_legacy_spans, strip_control_codes};
+use crate::features::skyblock::item_list::{
+    CatalogEntry, build_skull_texture_b64, deterministic_uuid_ints,
+};
+use mod_api::text::TextStyle;
+use mod_api::{ClientHost, Compound, Identifier, ItemKey, ItemStack, Tag, Text};
+use std::collections::HashMap;
 
 /// Parse `"Strength: +610"` or `"Strength: +1,234.5"` from item lore lines.
 pub fn parse_weapon_strength(lore_lines: &[String]) -> f64 {
@@ -200,6 +205,187 @@ pub fn item_weapon_strength(stack: &ItemStack, host: &dyn ClientHost) -> f64 {
 /// Return the plain hover name of an item stack.
 pub fn item_hover_name_plain(stack: &ItemStack, host: &dyn ClientHost) -> String {
     strip_control_codes(&host.hover_name(stack)).into_owned()
+}
+
+/// Convert legacy Minecraft `§`-formatted text into a styled Horizon [`Text`] tree.
+pub fn legacy_to_text(input: &str) -> Text {
+    let spans = parse_legacy_spans(input);
+    if spans.is_empty() {
+        return Text::literal("");
+    }
+    if spans.len() == 1 {
+        let s = &spans[0];
+        if s.color_hex.is_none()
+            && !s.bold
+            && !s.italic
+            && !s.underlined
+            && !s.strikethrough
+            && !s.obfuscated
+        {
+            return Text::literal(s.text.clone());
+        }
+    }
+    let mut root = Text::literal("");
+    root.children.reserve(spans.len());
+    for span in spans {
+        let mut style = TextStyle::default();
+        if let Some(hex) = span.color_hex {
+            style.color = Some(hex.to_owned());
+        }
+        if span.bold {
+            style.bold = Some(true);
+        }
+        if span.italic {
+            style.italic = Some(true);
+        }
+        if span.underlined {
+            style.underlined = Some(true);
+        }
+        if span.strikethrough {
+            style.strikethrough = Some(true);
+        }
+        if span.obfuscated {
+            style.obfuscated = Some(true);
+        }
+        root.children
+            .push(Text::literal(span.text).with_style(style));
+    }
+    root
+}
+
+const MAX_CACHED_STACKS: usize = 2048;
+
+/// Bounded cache of synthetic [`ItemStack`] icons built for `ItemList`.
+#[derive(Default)]
+pub struct SyntheticStackCache {
+    item_keys: HashMap<String, Option<ItemKey>>,
+    fallback_key: Option<ItemKey>,
+    stacks: HashMap<String, ItemStack>,
+}
+
+impl SyntheticStackCache {
+    pub fn clear(&mut self) {
+        self.stacks.clear();
+        self.item_keys.clear();
+        self.fallback_key = None;
+    }
+
+    fn resolve_key(&mut self, host: &dyn ClientHost, mc_item: &str) -> Option<ItemKey> {
+        if let Some(&cached) = self.item_keys.get(mc_item) {
+            return cached.or_else(|| self.paper_key(host));
+        }
+        let id_str = if mc_item.contains(':') {
+            mc_item.to_owned()
+        } else {
+            format!("minecraft:{mc_item}")
+        };
+        let resolved = Identifier::parse(&id_str)
+            .ok()
+            .and_then(|id| host.item_key(&id));
+        self.item_keys.insert(mc_item.to_owned(), resolved);
+        resolved.or_else(|| self.paper_key(host))
+    }
+
+    fn paper_key(&mut self, host: &dyn ClientHost) -> Option<ItemKey> {
+        if let Some(k) = self.fallback_key {
+            return Some(k);
+        }
+        let k = Identifier::parse("minecraft:paper")
+            .ok()
+            .and_then(|id| host.item_key(&id));
+        self.fallback_key = k;
+        k
+    }
+
+    fn build_skull_stack(
+        &self,
+        host: &dyn ClientHost,
+        key: ItemKey,
+        hash: &str,
+        glint: bool,
+    ) -> ItemStack {
+        let b64 = build_skull_texture_b64(hash);
+        let [w0, w1, w2, w3] = deterministic_uuid_ints(hash);
+        let glint_field = if glint {
+            r#","minecraft:enchantment_glint_override":true"#
+        } else {
+            ""
+        };
+        let json_full = format!(
+            r#"{{"id":"minecraft:player_head","count":1,"components":{{"minecraft:profile":{{"name":"_","id":[{w0},{w1},{w2},{w3}],"properties":[{{"name":"textures","value":"{b64}"}}]}}{glint_field}}}}}"#
+        );
+        if let Ok(Some(stack)) = host.item_from_json(&json_full) {
+            return stack;
+        }
+        let json_minimal = format!(
+            r#"{{"id":"minecraft:player_head","count":1,"components":{{"minecraft:profile":{{"properties":[{{"name":"textures","value":"{b64}"}}]}}{glint_field}}}}}"#
+        );
+        if let Ok(Some(stack)) = host.item_from_json(&json_minimal) {
+            return stack;
+        }
+
+        // Fallback when outside a loaded world or codec refuses: build NBT directly.
+        let mut stack = ItemStack::of(key);
+        let mut prop = Compound::new();
+        prop.insert("name".into(), Tag::String("textures".into()));
+        prop.insert("value".into(), Tag::String(b64.as_str().into()));
+
+        let mut profile = Compound::new();
+        profile.insert("name".into(), Tag::String("_".into()));
+        profile.insert("id".into(), Tag::IntArray(vec![w0, w1, w2, w3]));
+        profile.insert("properties".into(), Tag::List(vec![Tag::Compound(prop)]));
+
+        let mut patch = Compound::new();
+        patch.insert("minecraft:profile".into(), Tag::Compound(profile));
+        let _ = stack.apply_components(&patch);
+        if glint {
+            stack.set_glint_override(host, Some(true));
+        }
+        stack
+    }
+
+    pub fn get_or_build(
+        &mut self,
+        host: &dyn ClientHost,
+        entry: &CatalogEntry,
+    ) -> Option<&ItemStack> {
+        if self.stacks.contains_key(&entry.id) {
+            return self.stacks.get(&entry.id);
+        }
+        if self.stacks.len() >= MAX_CACHED_STACKS {
+            self.stacks.clear();
+        }
+        let key = self.resolve_key(host, &entry.mc_item)?;
+        let stack = if entry.mc_item == "player_head"
+            && let Some(hash) = entry.skull_hash.as_deref()
+        {
+            self.build_skull_stack(host, key, hash, entry.glint)
+        } else {
+            let mut s = ItemStack::of(key);
+            if entry.glint {
+                s.set_glint_override(host, Some(true));
+            }
+            if let Some(rgb) = entry.dyed_color {
+                s.set_leather_color(host, Some(rgb));
+            }
+            s
+        };
+        Some(self.stacks.entry(entry.id.clone()).or_insert(stack))
+    }
+
+    /// Plain fallback stack without profile/component payloads, and overwrites the
+    /// cache entry for `id` so failing payloads are not retried every frame.
+    pub fn store_fallback(
+        &mut self,
+        host: &dyn ClientHost,
+        id: &str,
+        mc_item: &str,
+    ) -> Option<ItemStack> {
+        let key = self.resolve_key(host, mc_item)?;
+        let stack = ItemStack::of(key);
+        self.stacks.insert(id.to_owned(), stack.clone());
+        Some(stack)
+    }
 }
 
 #[cfg(test)]

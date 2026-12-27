@@ -116,6 +116,141 @@ pub fn format_duration_ms(ms: u64, decimals: usize) -> String {
     out
 }
 
+/// Parsed span of text with legacy Minecraft (`§`) formatting applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacySpan {
+    pub text: String,
+    pub color_hex: Option<&'static str>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underlined: bool,
+    pub strikethrough: bool,
+    pub obfuscated: bool,
+}
+
+fn legacy_color_hex(code: char) -> Option<&'static str> {
+    match code.to_ascii_lowercase() {
+        '0' => Some("#000000"),
+        '1' => Some("#0000AA"),
+        '2' => Some("#00AA00"),
+        '3' => Some("#00AAAA"),
+        '4' => Some("#AA0000"),
+        '5' => Some("#AA00AA"),
+        '6' => Some("#FFAA00"),
+        '7' => Some("#AAAAAA"),
+        '8' => Some("#555555"),
+        '9' => Some("#5555FF"),
+        'a' => Some("#55FF55"),
+        'b' => Some("#55FFFF"),
+        'c' => Some("#FF5555"),
+        'd' => Some("#FF55FF"),
+        'e' => Some("#FFFF55"),
+        'f' => Some("#FFFFFF"),
+        _ => None,
+    }
+}
+
+/// Parse legacy Minecraft `§` formatting codes into flat styled spans.
+/// Color codes and `§r` reset all active formatting flags, matching vanilla.
+pub fn parse_legacy_spans(input: &str) -> Vec<LegacySpan> {
+    if input.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
+    let mut buf = String::new();
+    let mut color_hex: Option<&'static str> = None;
+    let mut bold = false;
+    let mut italic = false;
+    let mut underlined = false;
+    let mut strikethrough = false;
+    let mut obfuscated = false;
+
+    let mut chars = input.chars();
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            let Some(code) = chars.next() else {
+                break;
+            };
+            let is_reset = code.eq_ignore_ascii_case(&'r');
+            let new_color = legacy_color_hex(code);
+            let is_fmt = matches!(code.to_ascii_lowercase(), 'k'..='o');
+            if new_color.is_some() || is_reset || is_fmt {
+                if !buf.is_empty() {
+                    spans.push(LegacySpan {
+                        text: std::mem::take(&mut buf),
+                        color_hex,
+                        bold,
+                        italic,
+                        underlined,
+                        strikethrough,
+                        obfuscated,
+                    });
+                }
+                if is_reset {
+                    color_hex = None;
+                    bold = false;
+                    italic = false;
+                    underlined = false;
+                    strikethrough = false;
+                    obfuscated = false;
+                } else if let Some(hex) = new_color {
+                    color_hex = Some(hex);
+                    bold = false;
+                    italic = false;
+                    underlined = false;
+                    strikethrough = false;
+                    obfuscated = false;
+                } else {
+                    match code.to_ascii_lowercase() {
+                        'l' => bold = true,
+                        'o' => italic = true,
+                        'n' => underlined = true,
+                        'm' => strikethrough = true,
+                        'k' => obfuscated = true,
+                        _ => {}
+                    }
+                }
+            }
+        } else {
+            buf.push(c);
+        }
+    }
+    if !buf.is_empty() {
+        spans.push(LegacySpan {
+            text: buf,
+            color_hex,
+            bold,
+            italic,
+            underlined,
+            strikethrough,
+            obfuscated,
+        });
+    }
+    spans
+}
+
+/// Format a number with ASCII thousands separators (e.g. `1234567` -> `"1,234,567"`).
+pub fn format_coins_commas(value: f64) -> String {
+    if !value.is_finite() {
+        return "0".to_owned();
+    }
+    let neg = value < 0.0;
+    let rounded = value.abs().round() as u64;
+    let digits = rounded.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + usize::from(neg));
+    if neg {
+        out.push('-');
+    }
+    let len = digits.len();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (len - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Parse either ASCII decimal digits or Roman numerals (case-insensitive).
 #[allow(dead_code)]
 pub fn roman_to_u32(s: &str) -> Option<u32> {
@@ -205,5 +340,46 @@ mod tests {
         assert_eq!(roman_to_u32("MCMXCIX"), Some(1999));
         assert_eq!(roman_to_u32(""), None);
         assert_eq!(roman_to_u32("XIIZ"), None);
+    }
+
+    #[test]
+    fn parse_legacy_spans_handles_colors_styles_resets_and_trailing_section() {
+        let plain = parse_legacy_spans("Plain text");
+        assert_eq!(
+            plain,
+            vec![LegacySpan {
+                text: "Plain text".into(),
+                color_hex: None,
+                bold: false,
+                italic: false,
+                underlined: false,
+                strikethrough: false,
+                obfuscated: false,
+            }]
+        );
+
+        let styled = parse_legacy_spans("§6§lHyperion §7(§c+10§7)§r done§");
+        assert_eq!(styled.len(), 5);
+        assert_eq!(styled[0].text, "Hyperion ");
+        assert_eq!(styled[0].color_hex, Some("#FFAA00"));
+        assert!(styled[0].bold);
+        assert_eq!(styled[1].text, "(");
+        assert_eq!(styled[1].color_hex, Some("#AAAAAA"));
+        assert!(!styled[1].bold, "color code must reset formatting flags");
+        assert_eq!(styled[2].text, "+10");
+        assert_eq!(styled[2].color_hex, Some("#FF5555"));
+        assert_eq!(styled[3].text, ")");
+        assert_eq!(styled[3].color_hex, Some("#AAAAAA"));
+        assert_eq!(styled[4].text, " done");
+        assert_eq!(styled[4].color_hex, None);
+    }
+
+    #[test]
+    fn format_coins_commas_adds_separators() {
+        assert_eq!(format_coins_commas(0.0), "0");
+        assert_eq!(format_coins_commas(999.0), "999");
+        assert_eq!(format_coins_commas(1_234.6), "1,235");
+        assert_eq!(format_coins_commas(1_234_567_890.0), "1,234,567,890");
+        assert_eq!(format_coins_commas(-42_500.0), "-42,500");
     }
 }

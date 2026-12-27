@@ -6,7 +6,7 @@ use crate::core::text::{clean_hypixel_text, short_format_coins};
 use mod_api::{ConfigFiles, ConfigPath};
 use std::collections::{HashMap, HashSet};
 
-const ACCESSORIES_JSON: &str = include_str!("accessories.json");
+use super::accessories_data::ACCESSORIES_JSON;
 const BAG_SAVE_PATH: &str = "feet/accessory-bag.json";
 const RECOMB_ID: &str = "RECOMBOBULATOR_3000";
 const RARITIES: &[&str] = &[
@@ -67,6 +67,32 @@ pub fn parse_accessory_bag_title(raw: &str) -> Option<(usize, usize)> {
         return Some((page, count));
     }
     Some((1, 1))
+}
+
+pub fn parse_accessory_rarity_from_lore(lore: &[String]) -> Option<String> {
+    for raw in lore.iter().rev() {
+        let upper = clean_hypixel_text(raw).to_ascii_uppercase();
+        if !upper.contains("ACCESSORY") && !upper.contains("HATCCESSORY") {
+            continue;
+        }
+        const TIERS: &[(&str, &str)] = &[
+            ("VERY SPECIAL", "VERY_SPECIAL"),
+            ("SPECIAL", "SPECIAL"),
+            ("DIVINE", "DIVINE"),
+            ("MYTHIC", "MYTHIC"),
+            ("LEGENDARY", "LEGENDARY"),
+            ("EPIC", "EPIC"),
+            ("RARE", "RARE"),
+            ("UNCOMMON", "UNCOMMON"),
+            ("COMMON", "COMMON"),
+        ];
+        for (needle, tier) in TIERS {
+            if upper.contains(needle) {
+                return Some((*tier).to_owned());
+            }
+        }
+    }
+    None
 }
 
 pub fn mp_for_tier(id: &str, tier: &str) -> u32 {
@@ -232,8 +258,10 @@ pub fn rank_upgrades(
         a.coins_per_mp
             .unwrap_or(f64::INFINITY)
             .total_cmp(&b.coins_per_mp.unwrap_or(f64::INFINITY))
+            .then_with(|| b.gain.cmp(&a.gain))
+            .then_with(|| a.label.cmp(&b.label))
     });
-    unbuyable.sort_by_key(|a| std::cmp::Reverse(a.gain));
+    unbuyable.sort_by(|a, b| b.gain.cmp(&a.gain).then_with(|| a.label.cmp(&b.label)));
     (total_mp, buyable, unbuyable)
 }
 
@@ -248,6 +276,10 @@ pub struct MagicalPowerState {
     pub last_panel_rect: Option<[f32; 4]>,
     pub loaded: bool,
     pub dirty: bool,
+    pages_version: u64,
+    rank_key: Option<(u64, u64, usize, usize, usize, bool, bool)>,
+    scan_frame: u32,
+    last_page: Option<usize>,
 }
 
 impl Default for MagicalPowerState {
@@ -262,6 +294,10 @@ impl Default for MagicalPowerState {
             last_panel_rect: None,
             loaded: false,
             dirty: false,
+            pages_version: 0,
+            rank_key: None,
+            scan_frame: 0,
+            last_page: None,
         }
     }
 }
@@ -294,6 +330,7 @@ impl MagicalPowerState {
                         .collect();
                     if !list.is_empty() {
                         self.pages.insert(page, list);
+                        self.pages_version = self.pages_version.wrapping_add(1);
                     }
                 }
             }
@@ -330,6 +367,50 @@ impl MagicalPowerState {
         self.dirty = false;
     }
 
+    pub fn should_scan(&mut self, page: usize) -> bool {
+        if self.last_page != Some(page) {
+            self.last_page = Some(page);
+            self.scan_frame = 1;
+            return true;
+        }
+        self.scan_frame = self.scan_frame.wrapping_add(1);
+        self.scan_frame.is_multiple_of(10)
+    }
+
+    pub fn on_screen_closed(&mut self) {
+        self.last_panel_rect = None;
+        self.last_page = None;
+        self.scan_frame = 0;
+    }
+
+    pub fn ensure_ranked(
+        &mut self,
+        prices: &PriceStore,
+        show_recomb: bool,
+        show_unbuyable: bool,
+    ) {
+        let key = (
+            self.pages_version,
+            prices.last_refresh_ms,
+            prices.bazaar.len(),
+            prices.lowest_bins.len(),
+            prices.accessories.len(),
+            show_recomb,
+            show_unbuyable,
+        );
+        if self.rank_key == Some(key) {
+            return;
+        }
+        self.rank_key = Some(key);
+        let all_owned: Vec<OwnedAccessory> =
+            self.pages.values().flat_map(|v| v.iter().cloned()).collect();
+        let (mp, buy, unbuy) =
+            rank_upgrades(&self.wiki, &all_owned, prices, show_recomb, show_unbuyable);
+        self.total_mp = mp;
+        self.buyable = buy;
+        self.unbuyable = unbuy;
+    }
+
     pub fn update_page(
         &mut self,
         page: usize,
@@ -341,14 +422,9 @@ impl MagicalPowerState {
         if !found.is_empty() && self.pages.get(&page) != Some(&found) {
             self.pages.insert(page, found);
             self.dirty = true;
+            self.pages_version = self.pages_version.wrapping_add(1);
         }
-        let all_owned: Vec<OwnedAccessory> =
-            self.pages.values().flat_map(|v| v.iter().cloned()).collect();
-        let (mp, buy, unbuy) =
-            rank_upgrades(&self.wiki, &all_owned, prices, show_recomb, show_unbuyable);
-        self.total_mp = mp;
-        self.buyable = buy;
-        self.unbuyable = unbuy;
+        self.ensure_ranked(prices, show_recomb, show_unbuyable);
     }
 
     pub fn format_row(row: &MpRow) -> (String, String) {
@@ -373,6 +449,29 @@ mod tests {
         let wiki = WikiAccessories::load_embedded();
         assert!(wiki.soulbound.len() > 30);
         assert!(wiki.families.len() > 20);
+    }
+
+    #[test]
+    fn parses_accessory_rarity_from_lore_lines() {
+        let lore = vec![
+            "§7Grants +5 Speed".into(),
+            "§a§lUNCOMMON ACCESSORY".into(),
+        ];
+        assert_eq!(
+            parse_accessory_rarity_from_lore(&lore),
+            Some("UNCOMMON".into())
+        );
+        let recombed = vec!["§d§l§ka§r §d§lMYTHIC HATCCESSORY §k§da".into()];
+        assert_eq!(
+            parse_accessory_rarity_from_lore(&recombed),
+            Some("MYTHIC".into())
+        );
+        let special = vec!["§c§lVERY SPECIAL ACCESSORY".into()];
+        assert_eq!(
+            parse_accessory_rarity_from_lore(&special),
+            Some("VERY_SPECIAL".into())
+        );
+        assert_eq!(parse_accessory_rarity_from_lore(&["§7Just lore".into()]), None);
     }
 
     #[test]
@@ -423,5 +522,96 @@ mod tests {
         assert_eq!(buy.len(), 2);
         assert_eq!(buy[0].label, "Speed Ring");
         assert_eq!(buy[0].gain, 2);
+    }
+
+    #[test]
+    fn rank_upgrades_order_is_deterministic_across_repeated_calls() {
+        let wiki = WikiAccessories::default();
+        let mut prices = PriceStore::default();
+        prices.bazaar.insert(RECOMB_ID.into(), 8_000_000.0);
+
+        let mut owned = Vec::new();
+        for name in ["Echo", "Alpha", "Delta", "Bravo", "Charlie"] {
+            let id = format!("OWNED_{}", name.to_ascii_uppercase());
+            prices.accessories.insert(
+                id.clone(),
+                AccessoryInfo {
+                    id: id.clone(),
+                    name: format!("{name} Talisman"),
+                    tier: "COMMON".into(),
+                    obtainment: String::new(),
+                    soulbound: false,
+                    can_recomb: true,
+                },
+            );
+            owned.push(OwnedAccessory {
+                id,
+                tier: "COMMON".into(),
+                recombed: false,
+            });
+        }
+        for name in ["Zulu", "Mike", "Foxtrot", "Oscar", "Lima"] {
+            let id = format!("SB_{}", name.to_ascii_uppercase());
+            prices.accessories.insert(
+                id.clone(),
+                AccessoryInfo {
+                    id,
+                    name: format!("{name} Relic"),
+                    tier: "RARE".into(),
+                    obtainment: String::new(),
+                    soulbound: true,
+                    can_recomb: true,
+                },
+            );
+        }
+
+        let (_, first_buy, first_unbuy) = rank_upgrades(&wiki, &owned, &prices, true, true);
+        let expected_buy: Vec<String> = first_buy.iter().map(|r| r.label.clone()).collect();
+        let expected_unbuy: Vec<String> = first_unbuy.iter().map(|r| r.label.clone()).collect();
+        assert_eq!(
+            expected_buy,
+            vec![
+                "Recomb Alpha Talisman",
+                "Recomb Bravo Talisman",
+                "Recomb Charlie Talisman",
+                "Recomb Delta Talisman",
+                "Recomb Echo Talisman",
+            ]
+        );
+        assert_eq!(
+            expected_unbuy,
+            vec![
+                "Foxtrot Relic",
+                "Lima Relic",
+                "Mike Relic",
+                "Oscar Relic",
+                "Zulu Relic",
+            ]
+        );
+
+        for _ in 0..20 {
+            let (_, buy, unbuy) = rank_upgrades(&wiki, &owned, &prices, true, true);
+            assert_eq!(
+                buy.iter().map(|r| r.label.clone()).collect::<Vec<_>>(),
+                expected_buy
+            );
+            assert_eq!(
+                unbuy.iter().map(|r| r.label.clone()).collect::<Vec<_>>(),
+                expected_unbuy
+            );
+        }
+    }
+
+    #[test]
+    fn should_scan_triggers_on_page_change_and_throttles_idle_frames() {
+        let mut st = MagicalPowerState::default();
+        assert!(st.should_scan(1));
+        for _ in 0..8 {
+            assert!(!st.should_scan(1));
+        }
+        assert!(st.should_scan(1));
+        assert!(st.should_scan(2));
+        st.on_screen_closed();
+        assert!(st.should_scan(2));
     }
 }

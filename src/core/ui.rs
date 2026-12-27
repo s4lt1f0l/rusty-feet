@@ -429,6 +429,36 @@ pub const P5_TIMER_SETTINGS: &[FeetSettingSpec] = &[
         label: "Danger Sound",
         kind: SettingKind::Toggle { default: true },
     },
+    FeetSettingSpec {
+        key: "kuudra_hp_hud",
+        label: "Kuudra HP & Distance",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "kuudra_direction",
+        label: "Kuudra Direction HUD",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "kuudra_hitbox",
+        label: "Kuudra Hitbox ESP",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "right_peak_block",
+        label: "Right Peak Block",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "solo_announce",
+        label: "Solo Party Announce",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "through_walls",
+        label: "Through Walls (Hitbox)",
+        kind: SettingKind::Toggle { default: true },
+    },
 ];
 
 pub const KUUDRA_REMINDERS_SETTINGS: &[FeetSettingSpec] = &[
@@ -470,6 +500,286 @@ pub const KUUDRA_REMINDERS_SETTINGS: &[FeetSettingSpec] = &[
     FeetSettingSpec {
         key: "alert_sound",
         label: "Alert Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "stun_waypoints",
+        label: "Stun & DPS Waypoints",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "fast_dps_warning",
+        label: "Fast DPS Warning",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "tux_warning",
+        label: "Tuxedo Warning",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "through_walls",
+        label: "Through Walls (3D)",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const KUUDRA_QOL_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "shop_cleaner",
+        label: "Hide Useless Perks",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "middle_click_shop",
+        label: "Middle Click Shop",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "shop_keybinds",
+        label: "1-9 Shop Keybinds",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "block_pickobulus",
+        label: "Block Bad Pickobulus",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "block_atomsplit",
+        label: "Block Atomsplit (Boss)",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "block_boss_jump",
+        label: "Block Boss Jump",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "block_lava_tp",
+        label: "Block Lava Teleport",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "block_menu_slot",
+        label: "Block Menu Slot",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "cannon_auto_close",
+        label: "Cannon Auto Close",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "cannon_hitboxes",
+        label: "Cannon Hitboxes (3D)",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "hide_boss_bar",
+        label: "Hide Vanilla Boss Bar",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "hide_damage_title",
+        label: "Hide Damage Title",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "hide_explosions",
+        label: "Hide Explosions",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "hide_armor_stands",
+        label: "Hide Useless Stands",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "shitter_auto_kick",
+        label: "Shitter Auto-Kick",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "auto_requeue",
+        label: "Kuudra Auto Requeue",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "requeue_delay",
+        label: "Requeue Delay (s)",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 15.0,
+            step: 1.0,
+            default: 3.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "through_walls",
+        label: "Through Walls (Cannons)",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const KUUDRA_TRACKERS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "splits_hud",
+        label: "Split Timer HUD",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "profit_hud",
+        label: "Profit Tracker HUD",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "chest_counter_hud",
+        label: "Chest Counter (60-cap)",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "chest_cap_party_remind",
+        label: "Chest Cap Party Chat",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "phase_notifications",
+        label: "Phase Notifications",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const KUUDRA_BUILD_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "build_hud",
+        label: "Build Progress HUD",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "pile_waypoints",
+        label: "Build Helper Waypoints",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "fresh_msg",
+        label: "Fresh Party Message",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "fresh_timers",
+        label: "Fresh Timers & HUD",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "fresh_highlight",
+        label: "Fresh Player Highlight",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "elle_highlight",
+        label: "Elle Highlight",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "hide_elle_dialogue",
+        label: "Hide Elle Dialogue",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "ballista_sound_replace",
+        label: "Replace Ballista Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "through_walls",
+        label: "Through Walls (3D)",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const KUUDRA_PEARLS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "pearl_waypoints",
+        label: "Pearl Waypoints & Timer",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "double_pearl",
+        label: "Double Pearl Warning",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "etherwarp_waypoints",
+        label: "Etherwarp Waypoints",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "waypoint_lines",
+        label: "Waypoint Lines",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "through_walls",
+        label: "Through Walls (3D)",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const KUUDRA_SUPPLIES_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "beacons",
+        label: "Supply & Pile Beacons",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "priority_hud",
+        label: "Crate Priority HUD",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "progress_hud",
+        label: "Supply Progress HUD",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "smooth_pickup",
+        label: "Smooth Pickup Bar",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "no_pre_chat",
+        label: "No Pre Party Chat",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "second_supply_chat",
+        label: "2nd Supply Party Chat",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "already_picking_alert",
+        label: "Already Picking Alert",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "custom_recovery_msg",
+        label: "Custom Recovery Msg",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "giant_hitbox",
+        label: "Giant Hitbox & Pull",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "tentacle_warn",
+        label: "Tentacle Reach Warn",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "through_walls",
+        label: "Through Walls (3D)",
         kind: SettingKind::Toggle { default: true },
     },
 ];
@@ -514,6 +824,21 @@ pub const KUUDRA_HIT_SETTINGS: &[FeetSettingSpec] = &[
         key: "lb_party_chat",
         label: "LB Party Chat",
         kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "ability_announce",
+        label: "Ability Party Announce",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "ichor_radius",
+        label: "Ichor Pool Radius",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "fire_veil_overlay",
+        label: "Fire Veil Overlay",
+        kind: SettingKind::Toggle { default: true },
     },
 ];
 
@@ -906,6 +1231,16 @@ pub const ITEM_LIST_SETTINGS: &[FeetSettingSpec] = &[
         kind: SettingKind::Toggle { default: true },
     },
     FeetSettingSpec {
+        key: "columns",
+        label: "Columns (0=Auto)",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 20.0,
+            step: 1.0,
+            default: 0.0,
+        },
+    },
+    FeetSettingSpec {
         key: "search_inventory",
         label: "Dim Non-matching Slots",
         kind: SettingKind::Toggle { default: true },
@@ -1121,6 +1456,46 @@ pub const MODULES: &[ModuleSpec] = &[
         description: "Ice Spray / Twilight timers, Arrow Poisons HUD, and Last Breath hits.",
         default_enabled: false,
         settings: KUUDRA_HIT_SETTINGS,
+    },
+    ModuleSpec {
+        id: "kuudra_supplies",
+        name: "Kuudra Supplies",
+        category: Category::Kuudra,
+        description: "Supply/pile beacons, crate priority, pickup bar, giant & tentacle warnings.",
+        default_enabled: false,
+        settings: KUUDRA_SUPPLIES_SETTINGS,
+    },
+    ModuleSpec {
+        id: "kuudra_pearls",
+        name: "Kuudra Pearls",
+        category: Category::Kuudra,
+        description: "Dynamic pearl waypoints, TPS throw timers, double pearl & etherwarp spots.",
+        default_enabled: false,
+        settings: KUUDRA_PEARLS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "kuudra_build",
+        name: "Kuudra Build",
+        category: Category::Kuudra,
+        description: "Build progress + ETA, pile helper colors, fresh timers, Elle & sound tweaks.",
+        default_enabled: false,
+        settings: KUUDRA_BUILD_SETTINGS,
+    },
+    ModuleSpec {
+        id: "kuudra_trackers",
+        name: "Kuudra Trackers",
+        category: Category::Kuudra,
+        description: "Phase splits & PBs, profit tracker, 60-chest counter & phase notifications.",
+        default_enabled: false,
+        settings: KUUDRA_TRACKERS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "kuudra_qol",
+        name: "Kuudra QoL",
+        category: Category::Kuudra,
+        description: "Shop cleaner, blockers, hiders, cannons, shitter list & auto requeue.",
+        default_enabled: false,
+        settings: KUUDRA_QOL_SETTINGS,
     },
     ModuleSpec {
         id: "etherwarp_aim",
@@ -1842,12 +2217,12 @@ mod tests {
     #[test]
     fn filter_modules_by_category_and_search() {
         assert_eq!(filter_modules(Category::All, "").len(), MODULES.len());
-        assert_eq!(MODULES.len(), 31);
+        assert_eq!(MODULES.len(), 36);
         assert_eq!(filter_modules(Category::Ui, "").len(), 1);
         assert_eq!(filter_modules(Category::SkyBlock, "").len(), 13);
         assert_eq!(filter_modules(Category::Dungeon, "").len(), 2);
         assert_eq!(filter_modules(Category::Render, "").len(), 5);
-        assert_eq!(filter_modules(Category::Kuudra, "").len(), 4);
+        assert_eq!(filter_modules(Category::Kuudra, "").len(), 9);
         assert_eq!(filter_modules(Category::Rift, "").len(), 6);
         assert_eq!(filter_modules(Category::All, "click").len(), 2);
         assert_eq!(filter_modules(Category::All, "accent").len(), 1);

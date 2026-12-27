@@ -1,3 +1,5 @@
+pub(crate) mod accessories_data;
+pub(crate) mod item_catalog_data;
 pub mod clock;
 pub mod corpse_pathfinder;
 pub mod corpse_profit;
