@@ -516,6 +516,306 @@ pub const KUUDRA_HIT_SETTINGS: &[FeetSettingSpec] = &[
     },
 ];
 
+pub const ETHERWARP_AIM_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "only_sneaking",
+        label: "Only While Sneaking",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_fail",
+        label: "Show Invalid Target",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "render_style",
+        label: "Box Style",
+        kind: SettingKind::Choice {
+            options: &["Filled + Outline", "Outline", "Filled"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "hud_dot",
+        label: "2D Target Dot",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "dot_size",
+        label: "Dot Size",
+        kind: SettingKind::Slider {
+            min: 2.0,
+            max: 12.0,
+            step: 1.0,
+            default: 4.0,
+        },
+    },
+];
+
+pub const NAVIGATION_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "feedback_mode",
+        label: "Feedback Mode",
+        kind: SettingKind::Choice {
+            options: &["GUI", "Chat", "None"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "show_beam",
+        label: "Target Beam",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "line_width",
+        label: "Line Width",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 8.0,
+            step: 0.5,
+            default: 3.0,
+        },
+    },
+];
+
+pub const CORPSE_PATH_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "show_all_segments",
+        label: "Show All Segments",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_labels",
+        label: "Show Labels",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "line_width",
+        label: "Line Width",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 8.0,
+            step: 0.5,
+            default: 3.0,
+        },
+    },
+];
+
+pub const ROUTE_GUIDE_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "show_lines",
+        label: "Connecting Lines",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_labels",
+        label: "Waypoint Labels",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "offscreen_arrow",
+        label: "Off-screen Indicator",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "line_width",
+        label: "Line Width",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 6.0,
+            step: 0.5,
+            default: 2.5,
+        },
+    },
+];
+
+pub const CRUX_TALISMAN_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "compact_when_maxed",
+        label: "Compact When Maxed",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "show_bonuses",
+        label: "Show Bonuses",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const DANCE_ROOM_SETTINGS: &[FeetSettingSpec] = &[FeetSettingSpec {
+    key: "lines_to_show",
+    label: "Upcoming Lines",
+    kind: SettingKind::Slider {
+        min: 1.0,
+        max: 10.0,
+        step: 1.0,
+        default: 3.0,
+    },
+}];
+
+pub const ENIGMA_SOULS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "max_distance",
+        label: "Max Distance",
+        kind: SettingKind::Slider {
+            min: 10.0,
+            max: 150.0,
+            step: 5.0,
+            default: 60.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "show_labels",
+        label: "Show Labels",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_beam",
+        label: "Show Beam",
+        kind: SettingKind::Toggle { default: false },
+    },
+];
+
+pub const MIRRORVERSE_PARKOUR_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "lava_maze",
+        label: "Lava Maze",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "upside_down",
+        label: "Upside Down",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "tubulator",
+        label: "Tubulator",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "look_ahead",
+        label: "Look Ahead",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 6.0,
+            step: 1.0,
+            default: 3.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "rainbow",
+        label: "Rainbow Color",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "outline",
+        label: "Block Outlines",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const VAMPIRE_SLAYER_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "steak_alert",
+        label: "Steak Alert",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "twinclaws_alert",
+        label: "Twinclaws Alert",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "twinclaws_delay",
+        label: "Twinclaws Delay (ms)",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 1000.0,
+            step: 50.0,
+            default: 0.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "highlight_boss",
+        label: "Highlight Boss",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "highlight_ichor",
+        label: "Highlight Blood Ichor",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "highlight_spring",
+        label: "Highlight Killer Spring",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "fix_sound_spam",
+        label: "Fix Wither Sound Spam",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const ARMOR_HUD_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "horizontal",
+        label: "Horizontal Layout",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "show_durability",
+        label: "Show Durability",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "durability_mode",
+        label: "Durability Format",
+        kind: SettingKind::Choice {
+            options: &["Percent", "Remaining", "Fraction"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "background",
+        label: "Background Box",
+        kind: SettingKind::Toggle { default: false },
+    },
+];
+
+pub const MOB_HEALTH_BARS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "max_distance",
+        label: "Max Distance",
+        kind: SettingKind::Slider {
+            min: 8.0,
+            max: 64.0,
+            step: 2.0,
+            default: 32.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "show_name",
+        label: "Show Mob Name",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_numbers",
+        label: "Show HP Numbers",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "bar_width",
+        label: "Bar Width",
+        kind: SettingKind::Slider {
+            min: 24.0,
+            max: 80.0,
+            step: 2.0,
+            default: 44.0,
+        },
+    },
+];
+
 pub const MODULES: &[ModuleSpec] = &[
     ModuleSpec {
         id: "click_gui",
@@ -612,6 +912,94 @@ pub const MODULES: &[ModuleSpec] = &[
         description: "Ice Spray / Twilight timers, Arrow Poisons HUD, and Last Breath hits.",
         default_enabled: false,
         settings: KUUDRA_HIT_SETTINGS,
+    },
+    ModuleSpec {
+        id: "etherwarp_aim",
+        name: "Etherwarp Aim",
+        category: Category::Dungeon,
+        description: "Visual-only Etherwarp raycast simulation & target block highlight.",
+        default_enabled: false,
+        settings: ETHERWARP_AIM_SETTINGS,
+    },
+    ModuleSpec {
+        id: "navigation",
+        name: "Navigation",
+        category: Category::SkyBlock,
+        description: "SkyHanni island graph pathfinding (/fnav).",
+        default_enabled: false,
+        settings: NAVIGATION_SETTINGS,
+    },
+    ModuleSpec {
+        id: "corpse_pathfinder",
+        name: "Corpse Pathfinder",
+        category: Category::SkyBlock,
+        description: "3D voxel A* + TSP tour across Glacite Mineshaft corpses.",
+        default_enabled: false,
+        settings: CORPSE_PATH_SETTINGS,
+    },
+    ModuleSpec {
+        id: "route_guide",
+        name: "Route Guide",
+        category: Category::Dungeon,
+        description: "Dungeon room matching & Odin waypoint routes (depth-tested).",
+        default_enabled: false,
+        settings: ROUTE_GUIDE_SETTINGS,
+    },
+    ModuleSpec {
+        id: "crux_talisman",
+        name: "Crux Talisman",
+        category: Category::Rift,
+        description: "Rift Crux Talisman progress and bonuses HUD.",
+        default_enabled: false,
+        settings: CRUX_TALISMAN_SETTINGS,
+    },
+    ModuleSpec {
+        id: "dance_room_helper",
+        name: "Dance Room Helper",
+        category: Category::Rift,
+        description: "Mirrorverse Dance Room upcoming move cues & countdown.",
+        default_enabled: false,
+        settings: DANCE_ROOM_SETTINGS,
+    },
+    ModuleSpec {
+        id: "enigma_souls",
+        name: "Enigma Souls",
+        category: Category::Rift,
+        description: "Rift Enigma Soul depth-tested markers with saved progress.",
+        default_enabled: false,
+        settings: ENIGMA_SOULS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "mirrorverse_parkour",
+        name: "Mirrorverse Parkour",
+        category: Category::Rift,
+        description: "Lava Maze, Upside Down, and Tubulator parkour guides.",
+        default_enabled: false,
+        settings: MIRRORVERSE_PARKOUR_SETTINGS,
+    },
+    ModuleSpec {
+        id: "vampire_slayer",
+        name: "Vampire Slayer",
+        category: Category::Rift,
+        description: "STEAK!/TWINCLAWS alerts, boss/ichor/spring boxes, sound dedup.",
+        default_enabled: false,
+        settings: VAMPIRE_SLAYER_SETTINGS,
+    },
+    ModuleSpec {
+        id: "armor_hud",
+        name: "Armor HUD",
+        category: Category::Render,
+        description: "Worn armor icons with color-coded durability display.",
+        default_enabled: false,
+        settings: ARMOR_HUD_SETTINGS,
+    },
+    ModuleSpec {
+        id: "mob_health_bars",
+        name: "Mob Health Bars",
+        category: Category::Render,
+        description: "World-projected HP bars with SkyBlock nametag parsing.",
+        default_enabled: false,
+        settings: MOB_HEALTH_BARS_SETTINGS,
     },
 ];
 
@@ -1181,10 +1569,13 @@ mod tests {
     #[test]
     fn filter_modules_by_category_and_search() {
         assert_eq!(filter_modules(Category::All, "").len(), MODULES.len());
+        assert_eq!(MODULES.len(), 23);
         assert_eq!(filter_modules(Category::Ui, "").len(), 1);
-        assert_eq!(filter_modules(Category::SkyBlock, "").len(), 6);
-        assert_eq!(filter_modules(Category::Render, "").len(), 1);
+        assert_eq!(filter_modules(Category::SkyBlock, "").len(), 8);
+        assert_eq!(filter_modules(Category::Dungeon, "").len(), 2);
+        assert_eq!(filter_modules(Category::Render, "").len(), 3);
         assert_eq!(filter_modules(Category::Kuudra, "").len(), 4);
+        assert_eq!(filter_modules(Category::Rift, "").len(), 5);
         assert_eq!(filter_modules(Category::All, "click").len(), 2);
         assert_eq!(filter_modules(Category::All, "accent").len(), 1);
         assert_eq!(filter_modules(Category::All, "ragnarock").len(), 1);

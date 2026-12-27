@@ -15,6 +15,7 @@ pub enum HttpPurpose {
     CoflnetBin { item_id: String },
     CoflnetBazaar { item_id: String },
     CoflnetPet { key: String },
+    SkyHanniRepo { path: String },
     Custom { tag: String },
 }
 

@@ -28,17 +28,17 @@ Tracks all **31 registered modules** from Feet (`0.41.0`, Fabric 26.3) ported to
 | 10 | `KuudraP5Timer` | Kuudra | 3 | `client_session` (bossbar), `client_block_changed`, `client_chat_received`, `entities_in`, `client_living_snapshot`, `submit_custom_geometry`, `render_gui_post` | coded |
 | 11 | `KuudraReminders` | Kuudra | 3 | `client_chat_received`, `living().effects`, `local_equipment`, `submit_custom_geometry`, `render_gui_post` | coded |
 | 12 | `KuudraHitIndicator` | Kuudra | 3 | `client_packet_send`, `client_chat_received`, `play_sound`, `entities_in`, `client_living_snapshot`, `player.inventory`, `render_gui_post` | coded |
-| 13 | `EtherwarpAim` | Dungeon | 4 | `local_held_stack`, `block_collision`, `camera`, `WorldDrawContext` | planned |
-| 14 | `Navigation` | SkyBlock | 4 | `core/http.rs`, `/nav`, `WorldDrawContext` | planned |
-| 15 | `CorpsePathfinder` | SkyBlock | 4 | `client_chunk_load`, `client_block_changed`, `client_living_snapshot`, `WorldDrawContext` | planned |
-| 16 | `RouteGuide` | Dungeon | 4 | `assets/rooms.json`, `WorldScan`, `WorldDrawContext` | planned |
-| 17 | `CruxTalisman` | Rift | 4 | `client_chat_received`, `local_player`, `render_gui_post` | planned |
-| 18 | `DanceRoomHelper` | Rift | 4 | `core/protocol.rs`, `block_collision`, `render_gui_post` | planned |
-| 19 | `EnigmaSouls` | Rift | 4 | `WorldDrawContext` (depth-tested) | planned |
-| 20 | `MirrorverseParkour` | Rift | 4 | `WorldDrawContext` (depth-tested) | planned |
-| 21 | `VampireSlayer` | Rift | 4 | `client_living_snapshot`, `client_display_text`, `play_sound`, `WorldDrawContext` (depth-tested) | planned |
-| 22 | `ArmorHud` | Render | 4 | `local_player` worn slots, `DrawContext::item_stack` | planned |
-| 23 | `MobHealthBars` | Render | 4 | `client_living_snapshot`, `WorldDrawContext::text` / `project` | planned |
+| 13 | `EtherwarpAim` | Dungeon | 4 | `local_held_stack`, `entity().is_shift_key_down`, `camera`, `level.block`, `block_collision`, `submit_custom_geometry` (`WorldDepth::Tested`), `project` | coded |
+| 14 | `Navigation` | SkyBlock | 4 | `core/repo.rs` (SkyHanni island graphs), `/fnav`/`/feetnav`, `submit_custom_geometry` (`WorldDepth::Tested`), `render_gui_post` | coded |
+| 15 | `CorpsePathfinder` | SkyBlock | 4 | `client_block_changed`, `entities_in`, `entity().custom_name`, `level.block`, `block_collision`, `submit_custom_geometry` (`WorldDepth::Tested`), `render_gui_post` | coded |
+| 16 | `RouteGuide` | Dungeon | 4 | `include_str!("rooms.json")`, `level.block`, `config_files` (Odin waypoints), `submit_custom_geometry` (`WorldDepth::Tested`), `project` | coded |
+| 17 | `CruxTalisman` | Rift | 4 | `local_player().inventory`, `core/item.rs`, `render_gui_post` | coded |
+| 18 | `DanceRoomHelper` | Rift | 4 | `core/repo.rs` (`DanceRoomInstructions`), `play_sound`, `render_gui_post` | coded |
+| 19 | `EnigmaSouls` | Rift | 4 | `core/repo.rs` (`EnigmaSouls`), `config_files`, `client_chat_received`, `/feet enigma`, `submit_custom_geometry` (`WorldDepth::Tested`) | coded |
+| 20 | `MirrorverseParkour` | Rift | 4 | `core/repo.rs` (`RiftLavaMazeParkour`, `RiftUpsideDownParkour`, `RiftTubulator`), `entity().on_ground`, `submit_custom_geometry` (`WorldDepth::Tested`) | coded |
+| 21 | `VampireSlayer` | Rift | 4 | `entities_in`, `entity().custom_name`, `play_sound` (wither dedup), `submit_custom_geometry` (`WorldDepth::Tested`), `render_gui_post` | coded |
+| 22 | `ArmorHud` | Render | 4 | `local_equipment`, `max_damage`, `DrawContext::item_stack`, `render_gui_post` | coded |
+| 23 | `MobHealthBars` | Render | 4 | `entities_in`, `client_living_snapshot`, `client_entity_flags`, `entity().custom_name`, `project`, `render_gui_post` | coded |
 | 24 | `CroesusProfit` | SkyBlock | 5 | `screen_render_foreground`/`post`, `menu_slot`, `menu_slot_boxes`, `core/prices.rs` | planned |
 | 25 | `SackValue` | SkyBlock | 5 | `screen_render_post`, `menu_slot`, `core/prices.rs` | planned |
 | 26 | `MagicalPower` | SkyBlock | 5 | `assets/accessories.json`, `core/prices.rs`, `core/http.rs`, `screen_render_post` | planned |

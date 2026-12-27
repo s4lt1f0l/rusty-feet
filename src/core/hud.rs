@@ -196,6 +196,78 @@ pub const KUUDRA_HIT_ALERT_HUD: HudSpec = HudSpec {
     preview_text: "FROZEN!\nIce Spray · 5s",
 };
 
+pub const NAV_HUD: HudSpec = HudSpec {
+    id: "navigation",
+    title: "Navigation",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.14,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Navigating to Auction House [24.5m] (61.2%)",
+};
+
+pub const CORPSE_PATH_HUD: HudSpec = HudSpec {
+    id: "corpse_path",
+    title: "Corpse Path",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.44,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Corpses left: 3 | Next: 18.2m",
+};
+
+pub const CRUX_HUD: HudSpec = HudSpec {
+    id: "crux_talisman",
+    title: "Crux Talisman",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.18,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Crux Talisman Progress: 62.5%\n  1 Shy: 88/100 kills\n  2 Shadow: MAXED",
+};
+
+pub const DANCE_ROOM_HUD: HudSpec = HudSpec {
+    id: "dance_room",
+    title: "Dance Room",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.28,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Now: Move 0:950\nNext: Sneak\nLater: Stand",
+};
+
+pub const VAMPIRE_ALERT_HUD: HudSpec = HudSpec {
+    id: "vampire_alert",
+    title: "Vampire Slayer Alerts",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.22,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "STEAK!\nBloodfiend",
+};
+
+pub const ARMOR_HUD: HudSpec = HudSpec {
+    id: "armor_hud",
+    title: "Armor HUD",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.82,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Helmet 100%\nChestplate 98%\nLeggings 95%\nBoots 92%",
+};
+
 pub const ALL_HUDS: &[HudSpec] = &[
     BANNER_HUD,
     CPS_HUD,
@@ -212,6 +284,12 @@ pub const ALL_HUDS: &[HudSpec] = &[
     KUUDRA_HITS_HUD,
     ARROW_POISONS_HUD,
     KUUDRA_HIT_ALERT_HUD,
+    NAV_HUD,
+    CORPSE_PATH_HUD,
+    CRUX_HUD,
+    DANCE_ROOM_HUD,
+    VAMPIRE_ALERT_HUD,
+    ARMOR_HUD,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]

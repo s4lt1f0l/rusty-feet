@@ -9,6 +9,7 @@ pub mod party;
 pub mod prices;
 pub mod protocol;
 pub mod render3d;
+pub mod repo;
 pub mod text;
 pub mod ticks;
 pub mod ui;

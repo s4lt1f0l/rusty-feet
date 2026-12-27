@@ -16,6 +16,17 @@ pub enum FeetCommand {
     PcmdBlacklistRemove(String),
     CorpseResetSession,
     CorpseResetAllTime,
+    RoutesReload,
+    EnigmaMark,
+    EnigmaReset,
+    NavOpen,
+    NavStop,
+    NavSkip,
+    NavUndo,
+    NavReload,
+    NavAll(String),
+    NavClipboard { optimized: bool },
+    NavQuery(String),
     Help,
 }
 
@@ -24,7 +35,13 @@ pub fn parse_command_line(line: &str) -> Option<FeetCommand> {
     if trimmed.eq_ignore_ascii_case("feet") {
         return Some(FeetCommand::OpenGui);
     }
+    if trimmed.eq_ignore_ascii_case("fnav") || trimmed.eq_ignore_ascii_case("feetnav") {
+        return Some(FeetCommand::NavOpen);
+    }
     let (head, rest) = trimmed.split_once(char::is_whitespace)?;
+    if head.eq_ignore_ascii_case("fnav") || head.eq_ignore_ascii_case("feetnav") {
+        return Some(parse_nav(rest.trim()));
+    }
     if !head.eq_ignore_ascii_case("feet") {
         return None;
     }
@@ -43,7 +60,44 @@ pub fn parse_command_line(line: &str) -> Option<FeetCommand> {
         },
         "pcmd" => parse_pcmd(&args[1..]),
         "corpse" => parse_corpse(&args[1..]),
+        "routes" => {
+            if args.get(1).is_some_and(|s| s.eq_ignore_ascii_case("reload")) {
+                Some(FeetCommand::RoutesReload)
+            } else {
+                Some(FeetCommand::Help)
+            }
+        }
+        "enigma" => match args.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("mark") => Some(FeetCommand::EnigmaMark),
+            Some("reset") => Some(FeetCommand::EnigmaReset),
+            _ => Some(FeetCommand::Help),
+        },
         _ => Some(FeetCommand::Help),
+    }
+}
+
+fn parse_nav(rest: &str) -> FeetCommand {
+    if rest.is_empty() {
+        return FeetCommand::NavOpen;
+    }
+    let (first, tail) = match rest.split_once(char::is_whitespace) {
+        Some((f, t)) => (f, t.trim()),
+        None => (rest, ""),
+    };
+    match first.to_ascii_lowercase().as_str() {
+        "stop" if tail.is_empty() => FeetCommand::NavStop,
+        "skip" if tail.is_empty() => FeetCommand::NavSkip,
+        "undo" if tail.is_empty() => FeetCommand::NavUndo,
+        "reload" if tail.is_empty() => FeetCommand::NavReload,
+        "clipboard" => {
+            if tail.eq_ignore_ascii_case("ordered") {
+                FeetCommand::NavClipboard { optimized: false }
+            } else {
+                FeetCommand::NavClipboard { optimized: true }
+            }
+        }
+        "all" if !tail.is_empty() => FeetCommand::NavAll(tail.to_owned()),
+        _ => FeetCommand::NavQuery(rest.to_owned()),
     }
 }
 

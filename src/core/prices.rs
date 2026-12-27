@@ -283,7 +283,9 @@ impl PriceStore {
                 }
                 PriceUpdateOutcome::Ignored
             }
-            HttpPurpose::Custom { .. } => PriceUpdateOutcome::Ignored,
+            HttpPurpose::Custom { .. } | HttpPurpose::SkyHanniRepo { .. } => {
+                PriceUpdateOutcome::Ignored
+            }
         }
     }
 

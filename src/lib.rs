@@ -5,19 +5,25 @@ use core::commands::{self, FeetCommand};
 use core::config::{FeetConfig, MOD_VERSION, load_config, save_config};
 use core::http::HttpQueue;
 use core::hud::{
-    self, ALL_HUDS, ARMOR_STACKS_HUD, ARROW_POISONS_HUD, CORPSE_PROFIT_HUD, CPS_HUD,
-    EATEN_TIMER_HUD, EditorAction, HudEditorState, KUUDRA_HIT_ALERT_HUD, KUUDRA_HITS_HUD,
-    KUUDRA_REMINDER_HUD, P5_COUNTDOWN_HUD, P5_DANGER_HUD, RAGNAROCK_HUD, SOLO_DPS_HUD,
-    STOMACH_HP_HUD, ULTRA_RARE_HUD,
+    self, ALL_HUDS, ARMOR_HUD, ARMOR_STACKS_HUD, ARROW_POISONS_HUD, CORPSE_PATH_HUD,
+    CORPSE_PROFIT_HUD, CPS_HUD, CRUX_HUD, DANCE_ROOM_HUD, EATEN_TIMER_HUD, EditorAction,
+    HudEditorState, KUUDRA_HIT_ALERT_HUD, KUUDRA_HITS_HUD, KUUDRA_REMINDER_HUD, NAV_HUD,
+    P5_COUNTDOWN_HUD, P5_DANGER_HUD, RAGNAROCK_HUD, SOLO_DPS_HUD, STOMACH_HP_HUD, ULTRA_RARE_HUD,
+    VAMPIRE_ALERT_HUD,
 };
-use core::item::{item_hover_name_plain, item_lore_plain, item_weapon_strength, skyblock_item_id};
+use core::item::{
+    etherwarp_range, item_hover_name_plain, item_lore_plain, item_weapon_strength, skyblock_item_id,
+};
 use core::location::{Island, LocationState};
 use core::party::PartyState;
 use core::prices::{PriceStore, PriceUpdateOutcome, load_price_cache, save_price_cache};
 use core::protocol::{BossBarSnapshot, ServerMetrics, SessionSnapshot, decode_hypixel_location};
 use core::render3d::{self, Aabb, BoxStyle};
+use core::repo::RepoStore;
 use core::ticks::TickScheduler;
 use core::ui::{self, ActiveScreen, ClickGuiState, UiAction};
+use features::dungeon::etherwarp_aim::{self, EtherwarpHit};
+use features::dungeon::route_guide::{self, RouteGuideState};
 use features::kuudra::armor_stacks::{ArmorPieceSummary, ArmorStacksState, parse_max_stacks_from_lore};
 use features::kuudra::hit_indicator::{
     HitIndicatorAction, HitIndicatorConfig, HitIndicatorState, SPRAY_ID, SprayRay,
@@ -28,11 +34,23 @@ use features::kuudra::reminders::{
     KuudraRemindersState, format_stomach_hp, is_in_stomach,
 };
 use features::kuudra::{scan_kuudra_entities, worn_armor_stacks};
+use features::render::armor_hud::{self, DurabilityMode};
 use features::render::cps_counter::CpsState;
+use features::render::mob_health_bars::{self, MobBarEntry, MobHealthBarsState};
+use features::rift::crux_talisman::{CruxTalismanState, format_crux_hud, parse_crux_talisman_lore};
+use features::rift::dance_room::{DanceRoomState, DanceSoundEvent, classify_dance_sound};
+use features::rift::enigma_souls::{EnigmaSoulsState, is_enigma_unlock_chat};
+use features::rift::mirrorverse_parkour::{MirrorverseParkourState, ParkourCourse};
+use features::rift::vampire_slayer::{
+    VampireEffect, VampireMarker, VampireScanConfig, VampireSlayerState, classify_effect_tag,
+    is_bloodfiend_name, is_steakable_tag, is_twinclaws_tag,
+};
 use features::skyblock::clock::{self, ColorMode, TimeFormat};
+use features::skyblock::corpse_pathfinder::{self, CorpsePathfinderState, VoxelGrid};
 use features::skyblock::corpse_profit::{
     self, CorpseChatReport, CorpseProfitState, CorpseScope, in_glacite_area,
 };
+use features::skyblock::navigation::{self, Graph, NavigationState};
 use features::skyblock::party_commands::{
     self, PartyCmdAction, PartyCmdConfig, PartyCmdContext, PartyCmdMode, PartyCommandsState,
 };
@@ -48,17 +66,17 @@ use mod_api::{
     ClientBlockChangedEvent, ClientChatReceivedEvent, ClientConnectionInitEvent, ClientHost,
     ClientHttpResponseEvent, ClientLevelLoadEvent, ClientLevelUnloadEvent, ClientPacketEvent,
     ClientPacketSendEvent, ClientPlayerLoggingOutEvent, ClientTickPostEvent, Command, CommandEvent,
-    ConfigFiles, Flow, Hand, Hooks, HttpFailure, HttpOutcome, InputKeyEvent, KeyAction,
-    KeyConflictContext, KeyRegistration, LoopContext, MenuSlotKind, MouseButtonPostEvent,
-    PlaySoundEvent, RegisterClientCommandsEvent, Registrar, RegistrationContext,
-    RenderGuiPostEvent, ScreenCharTypedPreEvent, ScreenClosingEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ConfigFiles, EquipmentSlot, Flow, Hand, Hooks, HttpFailure, HttpOutcome, InputKeyEvent,
+    KeyAction, KeyConflictContext, KeyRegistration, LoopContext, MenuSlotKind,
+    MouseButtonPostEvent, PlaySoundEvent, RegisterClientCommandsEvent, Registrar,
+    RegistrationContext, RenderGuiPostEvent, ScreenCharTypedPreEvent, ScreenClosingEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, SoundPlay,
     SubmitCustomGeometryEvent, Text, TextHover, WorldDepth,
 };
 use mod_api::text::{TextClick, TextStyle};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const MOD_ID: &str = "feet";
 const SESSION_SYNC_INTERVAL_TICKS: u64 = 10;
@@ -106,6 +124,20 @@ struct RuntimeState {
     last_stomach_hp: Option<f32>,
     hit_indicator: HitIndicatorState,
     last_poison_summary: (u32, u32, Option<&'static str>),
+    // Phase 4 shared repo + feature states
+    repo: RepoStore,
+    etherwarp_hit: Option<EtherwarpHit>,
+    route_guide: RouteGuideState,
+    navigation: NavigationState,
+    corpse_path: CorpsePathfinderState,
+    crux: CruxTalismanState,
+    dance_room: DanceRoomState,
+    enigma: EnigmaSoulsState,
+    parkour: MirrorverseParkourState,
+    vampire: VampireSlayerState,
+    mob_bars: MobHealthBarsState,
+    last_player_pos: Option<[f64; 3]>,
+    last_player_on_ground: bool,
 }
 
 impl Default for RuntimeState {
@@ -148,6 +180,19 @@ impl Default for RuntimeState {
             last_stomach_hp: None,
             hit_indicator: HitIndicatorState::default(),
             last_poison_summary: (0, 0, None),
+            repo: RepoStore::default(),
+            etherwarp_hit: None,
+            route_guide: RouteGuideState::default(),
+            navigation: NavigationState::default(),
+            corpse_path: CorpsePathfinderState::default(),
+            crux: CruxTalismanState::default(),
+            dance_room: DanceRoomState::default(),
+            enigma: EnigmaSoulsState::default(),
+            parkour: MirrorverseParkourState::default(),
+            vampire: VampireSlayerState::default(),
+            mob_bars: MobHealthBarsState::default(),
+            last_player_pos: None,
+            last_player_on_ground: false,
         }
     }
 }
@@ -169,6 +214,12 @@ impl RuntimeState {
         if !self.corpse_profit.total_loaded {
             corpse_profit::load_total(files, &mut self.corpse_profit);
         }
+        if !self.enigma.loaded {
+            self.enigma.load_found(files);
+        }
+        if !self.route_guide.waypoints_loaded {
+            self.route_guide.reload_waypoints(files);
+        }
     }
 
     fn flush_if_dirty(&mut self, files: &dyn ConfigFiles) {
@@ -188,6 +239,7 @@ impl RuntimeState {
             corpse_profit::save_total(files, &self.corpse_profit);
             self.corpse_profit.total_dirty = false;
         }
+        self.enigma.save_if_dirty(files);
     }
 
     fn reset_connection_state(&mut self, connected: bool, external_server: bool) {
@@ -212,6 +264,16 @@ impl RuntimeState {
         self.last_stomach_hp = None;
         self.hit_indicator.reset_level();
         self.last_poison_summary = (0, 0, None);
+        self.etherwarp_hit = None;
+        self.route_guide.reset_level();
+        self.navigation.reset_world();
+        self.corpse_path.reset_level();
+        self.crux.lines.clear();
+        self.dance_room.reset_level();
+        self.parkour.reset_progress();
+        self.vampire.reset_level();
+        self.mob_bars.bars.clear();
+        self.last_player_pos = None;
     }
 
     fn screen_size_or_rect(&self, rect: [f32; 4]) -> [f32; 2] {
@@ -495,6 +557,10 @@ struct Feet {
     outgoing_use_item: AtomicBool,
     outgoing_release: AtomicBool,
     outgoing_swing: AtomicBool,
+    dance_sound_queue: Mutex<Vec<DanceSoundEvent>>,
+    current_client_tick: AtomicU64,
+    last_wither_sound_tick: AtomicU64,
+    fix_vampire_sound_spam: AtomicBool,
 }
 
 impl Feet {
@@ -548,9 +614,26 @@ impl Hooks for Feet {
             "feet pcmd bl remove <name:word>",
             "feet corpse reset session",
             "feet corpse reset alltime",
+            "feet routes reload",
+            "feet enigma mark",
+            "feet enigma reset",
             "feet help",
         ] {
             event.commands.push(Command::new(spec));
+        }
+        for nav_spec in [
+            "fnav",
+            "fnav stop",
+            "fnav skip",
+            "fnav undo",
+            "fnav reload",
+            "fnav clipboard",
+            "fnav clipboard ordered",
+            "fnav clipboard optimized",
+            "fnav all <tag:text>",
+            "fnav <query:text>",
+        ] {
+            event.commands.push(Command::new(nav_spec).alias("feetnav"));
         }
     }
 
@@ -684,8 +767,151 @@ impl Hooks for Feet {
                         Vec::new(),
                     )
                 }
+                FeetCommand::RoutesReload => {
+                    let count = st.route_guide.reload_waypoints(files);
+                    (
+                        Some(format!("Feet: reloaded {count} dungeon waypoints.")),
+                        Vec::new(),
+                    )
+                }
+                FeetCommand::EnigmaMark => {
+                    let msg = match st.last_player_pos {
+                        Some(pp) => match st.enigma.mark_nearest(pp) {
+                            Some(name) => {
+                                st.flush_if_dirty(files);
+                                format!("Marked Enigma Soul as found: {name}")
+                            }
+                            None => "No unfound Enigma Soul loaded.".to_owned(),
+                        },
+                        None => "Player position unavailable.".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::EnigmaReset => {
+                    st.enigma.reset_found();
+                    st.flush_if_dirty(files);
+                    (Some("Reset found Enigma Souls.".to_owned()), Vec::new())
+                }
+                FeetCommand::NavOpen => {
+                    let count = st
+                        .navigation
+                        .graph
+                        .as_ref()
+                        .map(|g| g.search_nodes("").len())
+                        .unwrap_or(0);
+                    (
+                        Some(format!(
+                            "Navigation: {count} named nodes loaded. Use /fnav <name|coords|stop|skip|undo|all <tag>|clipboard|reload>"
+                        )),
+                        Vec::new(),
+                    )
+                }
+                FeetCommand::NavStop => {
+                    st.navigation.stop();
+                    (Some("Navigation stopped.".to_owned()), Vec::new())
+                }
+                FeetCommand::NavSkip => {
+                    let msg = match st.last_player_pos {
+                        Some(pp) => match st.navigation.skip(pp) {
+                            Some(next) => format!("Skipped to: {next}"),
+                            None => "Navigation queue finished.".to_owned(),
+                        },
+                        None => {
+                            st.navigation.stop();
+                            "Navigation stopped.".to_owned()
+                        }
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::NavUndo => {
+                    let msg = match st.last_player_pos {
+                        Some(pp) => match st.navigation.undo(pp) {
+                            Some(prev) => format!("Returned to: {prev}"),
+                            None => "No previous navigation target.".to_owned(),
+                        },
+                        None => "Player position unavailable.".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::NavReload => {
+                    let area = st.location.current_area;
+                    let sidebar = st.session.sidebar_lines.clone();
+                    let msg = if let Some(name) = navigation::island_graph_name(area, &sidebar) {
+                        let path = format!("island_graphs/{name}");
+                        let RuntimeState {
+                            repo, http_queue, ..
+                        } = &mut *st;
+                        repo.ensure_loaded(&path, files, http_queue, true);
+                        format!("Reloading navigation graph {name}...")
+                    } else {
+                        "No navigation graph for this island.".to_owned()
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::NavAll(tag) => {
+                    let pp = st.last_player_pos.unwrap_or([0.0, 64.0, 0.0]);
+                    let msg = if let Some(g) = &st.navigation.graph {
+                        let indices = g.nodes_with_tag(&tag);
+                        if indices.is_empty() {
+                            let valid = g.available_multi_tags().join(", ");
+                            format!("No nodes for tag '{tag}'. Available: {valid}")
+                        } else {
+                            let ordered = g.route_multi(pp, &indices);
+                            let items: Vec<(String, [f64; 3])> = ordered
+                                .into_iter()
+                                .map(|i| {
+                                    let n = &g.nodes[i];
+                                    (
+                                        n.clean_name
+                                            .clone()
+                                            .unwrap_or_else(|| format!("{} #{}", tag, n.id)),
+                                        n.pos,
+                                    )
+                                })
+                                .collect();
+                            let count = st.navigation.start_queue(items, pp);
+                            format!("Started multi-target tour ({count} stops) for '{tag}'.")
+                        }
+                    } else {
+                        "No navigation graph loaded for this island.".to_owned()
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::NavClipboard { optimized } => {
+                    let _ = optimized;
+                    (
+                        Some("Feet: clipboard read is only available during input callbacks in Horizon.".to_owned()),
+                        Vec::new(),
+                    )
+                }
+                FeetCommand::NavQuery(query) => {
+                    let pp = st.last_player_pos.unwrap_or([0.0, 64.0, 0.0]);
+                    let msg = if let Some(coords) = navigation::parse_coords(&query) {
+                        st.navigation.start_to(coords, "Custom Goal".to_owned(), pp);
+                        format!(
+                            "Navigating to {:.0} {:.0} {:.0}",
+                            coords[0], coords[1], coords[2]
+                        )
+                    } else if let Some(g) = &st.navigation.graph {
+                        let matches = g.search_nodes(&query);
+                        if let Some(&first) = matches.first() {
+                            let label = g.nodes[first]
+                                .clean_name
+                                .clone()
+                                .unwrap_or_else(|| query.clone());
+                            let pos = g.nodes[first].pos;
+                            st.navigation.start_to(pos, label.clone(), pp);
+                            format!("Navigating to {label} ({} matches)", matches.len())
+                        } else {
+                            format!("No navigation node matches '{query}'.")
+                        }
+                    } else {
+                        "No navigation graph loaded for this island.".to_owned()
+                    };
+                    (Some(msg), Vec::new())
+                }
                 FeetCommand::Help => (
-                    Some("Usage: /feet [gui|hud|status|prices|toggle <module>|pcmd|corpse reset <session|alltime>|help]".to_owned()),
+                    Some("Usage: /feet [gui|hud|status|prices|toggle <module>|pcmd|corpse reset <session|alltime>|routes reload|enigma <mark|reset>|help] | /fnav".to_owned()),
                     Vec::new(),
                 ),
             }
@@ -739,6 +965,18 @@ impl Hooks for Feet {
         st.reminders.reset_level();
         st.last_stomach_hp = None;
         st.hit_indicator.reset_level();
+        st.etherwarp_hit = None;
+        st.route_guide.reset_level();
+        st.navigation.reset_world();
+        st.corpse_path.reset_level();
+        st.dance_room.reset_level();
+        st.parkour.reset_progress();
+        st.vampire.reset_level();
+        st.mob_bars.bars.clear();
+        self.dance_sound_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         st.session_dirty = true;
     }
 
@@ -795,6 +1033,9 @@ impl Hooks for Feet {
         event: &mut ClientBlockChangedEvent<'_>,
     ) {
         let mut st = self.lock_state();
+        if st.config.module_enabled("corpse_pathfinder", false) {
+            st.corpse_path.mark_dirty();
+        }
         if !st.config.module_enabled("kuudra_p5_timer", false) || !st.p5_timer.in_lair() {
             return;
         }
@@ -829,6 +1070,25 @@ impl Hooks for Feet {
         if is_fero_sound(&event.original.identifier, event.original.pitch) {
             *self.fero_sound_pos.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(event.original.position);
+        }
+        if let Some(ev) = classify_dance_sound(
+            &event.original.identifier,
+            event.original.pitch,
+            event.original.volume,
+        ) {
+            self.dance_sound_queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(ev);
+        }
+        if self.fix_vampire_sound_spam.load(Ordering::Acquire)
+            && event.original.identifier.ends_with("entity.wither.shoot")
+        {
+            let tick = self.current_client_tick.load(Ordering::Acquire);
+            let prev = self.last_wither_sound_tick.swap(tick, Ordering::AcqRel);
+            if prev == tick {
+                *event.sound = None;
+            }
         }
     }
 
@@ -991,6 +1251,17 @@ impl Hooks for Feet {
                 None
             };
 
+            if st.config.module_enabled("corpse_pathfinder", false) {
+                let pp = st.last_player_pos;
+                st.corpse_path.on_chat(&plain, pp);
+            }
+            if st.config.module_enabled("enigma_souls", false)
+                && is_enigma_unlock_chat(&plain)
+                && let Some(pp) = st.last_player_pos
+            {
+                st.enigma.mark_nearest(pp);
+            }
+
             let clock_params = if st.config.module_enabled("clock", false) {
                 Some((
                     TimeFormat::from_choice(st.config.setting_choice("clock", "format", 2, 0)),
@@ -1047,6 +1318,39 @@ impl Hooks for Feet {
             let Some(purpose) = st.http_queue.on_response(event.token) else {
                 return;
             };
+            if let core::http::HttpPurpose::SkyHanniRepo { path } = purpose {
+                let ok = match event.outcome {
+                    HttpOutcome::Response { status, body } => {
+                        st.repo
+                            .on_http_response(&path, Some(*status), Some(body.as_slice()), files)
+                    }
+                    _ => st.repo.on_http_response(&path, None, None, files),
+                };
+                if ok && let Some(json) = st.repo.get(&path).cloned() {
+                    if path == "DanceRoomInstructions" {
+                        st.dance_room.load_from_repo(&json);
+                    } else if path == "EnigmaSouls" {
+                        st.enigma.load_repo(&json);
+                    } else if path == "RiftLavaMazeParkour" {
+                        st.parkour.lava_maze =
+                            ParkourCourse::from_json(&json, [0.0, 0.0, 0.0], 1.0, 1.5);
+                    } else if path == "RiftUpsideDownParkour" {
+                        st.parkour.upside_down =
+                            ParkourCourse::from_json(&json, [0.0, 0.0, 0.0], 1.0, 1.5);
+                    } else if path == "RiftTubulator" {
+                        st.parkour.tubulator =
+                            ParkourCourse::from_json(&json, [0.0, 0.0, 0.0], 1.0, 1.5);
+                    } else if let Some(graph_name) = path.strip_prefix("island_graphs/")
+                        && st.navigation.loaded_graph_name == Some(graph_name)
+                    {
+                        st.navigation.graph = Graph::from_json(&json);
+                        if let Some(pp) = st.last_player_pos {
+                            st.navigation.recompute_path(pp);
+                        }
+                    }
+                }
+                return;
+            }
             let outcome = match event.outcome {
                 HttpOutcome::Response { status, body } => st.prices.on_http_response(
                     purpose,
@@ -1093,7 +1397,20 @@ impl Hooks for Feet {
         event: &mut SubmitCustomGeometryEvent<'_>,
     ) {
         let now_ms = host.millis();
-        let (peek_tracer, tracer_thickness, kuudra_pos, build_spot, supply_target) = {
+        let (
+            peek_tracer,
+            tracer_thickness,
+            kuudra_pos,
+            build_spot,
+            supply_target,
+            ether_draw,
+            nav_draw,
+            corpse_draw,
+            route_draw,
+            enigma_draw,
+            parkour_frames,
+            vampire_draw,
+        ) = {
             let st = self.lock_state();
             let p5_en = st.config.module_enabled("kuudra_p5_timer", false) && st.p5_timer.in_lair();
             let rem_en = st.config.module_enabled("kuudra_reminders", false);
@@ -1123,9 +1440,229 @@ impl Hooks for Feet {
             } else {
                 None
             };
-            (peek, thick, st.last_kuudra_pos, build, supply)
+
+            let ether_draw = if st.config.module_enabled("etherwarp_aim", false)
+                && let Some(hit) = st.etherwarp_hit
+            {
+                let show_fail = st.config.setting_bool("etherwarp_aim", "show_fail", true);
+                let style = match st.config.setting_choice("etherwarp_aim", "render_style", 3, 0) {
+                    1 => BoxStyle::Outline,
+                    2 => BoxStyle::Filled,
+                    _ => BoxStyle::FilledOutline,
+                };
+                if hit.valid || show_fail {
+                    Some((hit, style))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let nav_draw = if st.config.module_enabled("navigation", false)
+                && let Some(target) = st.navigation.target
+            {
+                let beam = st.config.setting_bool("navigation", "show_beam", true);
+                let lw = st
+                    .config
+                    .setting_number("navigation", "line_width", 1.0, 8.0, 3.0)
+                    as f32;
+                Some((
+                    target,
+                    st.navigation.target_label.clone(),
+                    st.navigation.path.clone(),
+                    beam,
+                    lw,
+                ))
+            } else {
+                None
+            };
+
+            let corpse_draw = if st.config.module_enabled("corpse_pathfinder", false)
+                && !st.corpse_path.tour.segments.is_empty()
+            {
+                let all_segs =
+                    st.config
+                        .setting_bool("corpse_pathfinder", "show_all_segments", true);
+                let labels = st
+                    .config
+                    .setting_bool("corpse_pathfinder", "show_labels", true);
+                let lw = st
+                    .config
+                    .setting_number("corpse_pathfinder", "line_width", 1.0, 8.0, 3.0)
+                    as f32;
+                let segs: Vec<Vec<[f64; 3]>> = if all_segs {
+                    st.corpse_path.tour.segments.clone()
+                } else {
+                    st.corpse_path.tour.segments.iter().take(1).cloned().collect()
+                };
+                let spots: Vec<(String, [i32; 3])> = st
+                    .corpse_path
+                    .spots
+                    .iter()
+                    .filter(|s| !s.looted)
+                    .map(|s| (s.label.clone(), s.pos))
+                    .collect();
+                Some((segs, spots, labels, lw))
+            } else {
+                None
+            };
+
+            let route_draw = if st.config.module_enabled("route_guide", false)
+                && st.location.is_current_area(&[Island::Dungeon])
+            {
+                let wps = st.route_guide.active_world_waypoints();
+                if wps.is_empty() {
+                    None
+                } else {
+                    let lines = st.config.setting_bool("route_guide", "show_lines", true);
+                    let labels = st.config.setting_bool("route_guide", "show_labels", true);
+                    let lw = st
+                        .config
+                        .setting_number("route_guide", "line_width", 1.0, 6.0, 2.5)
+                        as f32;
+                    Some((wps, lines, labels, lw))
+                }
+            } else {
+                None
+            };
+
+            let enigma_draw = if st.config.module_enabled("enigma_souls", false)
+                && st.location.is_current_area(&[Island::Rift])
+                && let Some(pp) = st.last_player_pos
+            {
+                let max_d = st
+                    .config
+                    .setting_number("enigma_souls", "max_distance", 10.0, 150.0, 60.0);
+                let labels = st.config.setting_bool("enigma_souls", "show_labels", true);
+                let beam = st.config.setting_bool("enigma_souls", "show_beam", false);
+                let visible: Vec<(String, [f64; 3], f64)> = st
+                    .enigma
+                    .visible_souls(pp, max_d)
+                    .into_iter()
+                    .map(|(s, d)| (s.name.clone(), s.pos, d))
+                    .collect();
+                (!visible.is_empty()).then_some((visible, labels, beam))
+            } else {
+                None
+            };
+
+            let parkour_frames = if st.config.module_enabled("mirrorverse_parkour", false)
+                && st.location.is_current_area(&[Island::Rift])
+            {
+                None::<()> // Computed below if needed; keep read lock brief
+            } else {
+                None
+            };
+            let _ = parkour_frames;
+
+            let vampire_draw = if st.config.module_enabled("vampire_slayer", false)
+                && st.location.is_current_area(&[Island::Rift])
+            {
+                let hb = st
+                    .config
+                    .setting_bool("vampire_slayer", "highlight_boss", true);
+                let hi = st
+                    .config
+                    .setting_bool("vampire_slayer", "highlight_ichor", true);
+                let hs = st
+                    .config
+                    .setting_bool("vampire_slayer", "highlight_spring", true);
+                let boss = hb
+                    .then(|| st.vampire.boss_bbox.map(|b| (b, st.vampire.boss_steakable)))
+                    .flatten();
+                let markers: Vec<VampireMarker> = st
+                    .vampire
+                    .markers
+                    .iter()
+                    .filter(|m| (m.label == "Ichor" && hi) || (m.label == "Spring" && hs))
+                    .cloned()
+                    .collect();
+                (boss.is_some() || !markers.is_empty()).then_some((boss, markers))
+            } else {
+                None
+            };
+
+            (
+                peek,
+                thick,
+                st.last_kuudra_pos,
+                build,
+                supply,
+                ether_draw,
+                nav_draw,
+                corpse_draw,
+                route_draw,
+                enigma_draw,
+                None::<Vec<features::rift::mirrorverse_parkour::ParkourRenderFrame>>,
+                vampire_draw,
+            )
         };
-        if !peek_tracer && build_spot.is_none() && supply_target.is_none() {
+
+        // Compute Mirrorverse Parkour frames cleanly if enabled in Rift.
+        let parkour_draw = {
+            let mut st = self.lock_state();
+            if st.config.module_enabled("mirrorverse_parkour", false)
+                && st.location.is_current_area(&[Island::Rift])
+                && let Some(pp) = st.last_player_pos
+            {
+                let on_ground = st.last_player_on_ground;
+                let look_ahead = st
+                    .config
+                    .setting_number("mirrorverse_parkour", "look_ahead", 1.0, 6.0, 3.0)
+                    as usize;
+                let rainbow = st
+                    .config
+                    .setting_bool("mirrorverse_parkour", "rainbow", true);
+                let outline = st
+                    .config
+                    .setting_bool("mirrorverse_parkour", "outline", true);
+                let use_lava = st
+                    .config
+                    .setting_bool("mirrorverse_parkour", "lava_maze", true);
+                let use_up = st
+                    .config
+                    .setting_bool("mirrorverse_parkour", "upside_down", true);
+                let use_tub = st
+                    .config
+                    .setting_bool("mirrorverse_parkour", "tubulator", true);
+                let mut frames = Vec::new();
+                if use_lava && let Some(c) = &mut st.parkour.lava_maze
+                    && let Some(f) =
+                        c.update_and_build(pp, on_ground, look_ahead, rainbow, 0xCC55_FF55)
+                {
+                    frames.push(f);
+                }
+                if use_up && let Some(c) = &mut st.parkour.upside_down
+                    && let Some(f) =
+                        c.update_and_build(pp, on_ground, look_ahead, rainbow, 0xCC55_FFFF)
+                {
+                    frames.push(f);
+                }
+                if use_tub && let Some(c) = &mut st.parkour.tubulator
+                    && let Some(f) =
+                        c.update_and_build(pp, on_ground, look_ahead, rainbow, 0xCCFF_AA55)
+                {
+                    frames.push(f);
+                }
+                (!frames.is_empty()).then_some((frames, outline))
+            } else {
+                None
+            }
+        };
+        let _ = parkour_frames;
+
+        if !peek_tracer
+            && build_spot.is_none()
+            && supply_target.is_none()
+            && ether_draw.is_none()
+            && nav_draw.is_none()
+            && corpse_draw.is_none()
+            && route_draw.is_none()
+            && enigma_draw.is_none()
+            && parkour_draw.is_none()
+            && vampire_draw.is_none()
+        {
             return;
         }
         let Some(cam) = host.camera() else {
@@ -1204,6 +1741,199 @@ impl Hooks for Feet {
                 1.2,
                 WorldDepth::Tested,
             );
+        }
+        if let Some((hit, style)) = ether_draw {
+            let color = if hit.valid { 0xCC55_FF55 } else { 0xCCFF_5555 };
+            let aabb = Aabb::from_block(hit.pos).inflate(0.002);
+            let _ = render3d::draw_styled_box(event.draw, aabb, color, style, WorldDepth::Tested);
+        }
+        if let Some((target, label, path, beam, lw)) = nav_draw {
+            let _ = render3d::draw_line_strip(event.draw, &path, 0xFF55_FFFF, lw, WorldDepth::Tested);
+            let block_pos = [
+                target[0].floor() as i32,
+                target[1].floor() as i32,
+                target[2].floor() as i32,
+            ];
+            let _ = render3d::draw_wireframe_box(
+                event.draw,
+                Aabb::from_block(block_pos),
+                0xFF55_FFFF,
+                2.5,
+                WorldDepth::Tested,
+            );
+            if beam {
+                let _ = render3d::draw_beacon_beam(
+                    event.draw,
+                    block_pos,
+                    256,
+                    0x8855_FFFF,
+                    WorldDepth::Tested,
+                );
+            }
+            let _ = render3d::draw_world_text(
+                event.draw,
+                [target[0], target[1] + 1.8, target[2]],
+                label,
+                0xFFFF_FFFF,
+                1.2,
+                WorldDepth::Tested,
+            );
+        }
+        if let Some((segs, spots, labels, lw)) = corpse_draw {
+            for (idx, seg) in segs.iter().enumerate() {
+                let c = if idx == 0 { 0xFF55_FF55 } else { 0xAA55_FFFF };
+                let _ = render3d::draw_line_strip(event.draw, seg, c, lw, WorldDepth::Tested);
+            }
+            for (label, pos) in spots {
+                let _ = render3d::draw_wireframe_box(
+                    event.draw,
+                    Aabb::from_block(pos),
+                    0xFFFF_AA00,
+                    2.5,
+                    WorldDepth::Tested,
+                );
+                if labels {
+                    let _ = render3d::draw_world_text(
+                        event.draw,
+                        [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 1.6, f64::from(pos[2]) + 0.5],
+                        label,
+                        0xFFFF_AA00,
+                        1.1,
+                        WorldDepth::Tested,
+                    );
+                }
+            }
+        }
+        if let Some((wps, show_lines, show_labels, lw)) = route_draw {
+            if show_lines && wps.len() >= 2 {
+                let pts: Vec<[f64; 3]> = wps
+                    .iter()
+                    .map(|(_, p, _)| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5])
+                    .collect();
+                let _ = render3d::draw_line_strip(event.draw, &pts, 0xFFAA_55FF, lw, WorldDepth::Tested);
+            }
+            for (label, pos, color) in wps {
+                let _ = render3d::draw_wireframe_box(
+                    event.draw,
+                    Aabb::from_block(pos),
+                    color,
+                    2.5,
+                    WorldDepth::Tested,
+                );
+                if show_labels {
+                    let _ = render3d::draw_world_text(
+                        event.draw,
+                        [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 1.4, f64::from(pos[2]) + 0.5],
+                        label,
+                        color,
+                        1.0,
+                        WorldDepth::Tested,
+                    );
+                }
+            }
+        }
+        if let Some((souls, labels, beam)) = enigma_draw {
+            for (name, pos, dist) in souls {
+                let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
+                let _ = render3d::draw_wireframe_box(
+                    event.draw,
+                    Aabb::from_block(bp),
+                    0xFFAA_55FF,
+                    2.5,
+                    WorldDepth::Tested,
+                );
+                if beam {
+                    let _ = render3d::draw_beacon_beam(
+                        event.draw,
+                        bp,
+                        128,
+                        0x66AA_55FF,
+                        WorldDepth::Tested,
+                    );
+                }
+                if labels {
+                    let _ = render3d::draw_world_text(
+                        event.draw,
+                        [pos[0], pos[1] + 1.4, pos[2]],
+                        format!("{name} ({dist:.0}m)"),
+                        0xFFDD_99FF,
+                        1.0,
+                        WorldDepth::Tested,
+                    );
+                }
+            }
+        }
+        if let Some((frames, outline)) = parkour_draw {
+            for frame in frames {
+                for (a, b, c) in frame.segments {
+                    let _ = render3d::draw_line_strip(event.draw, &[a, b], c, 4.0, WorldDepth::Tested);
+                }
+                for bx in frame.boxes {
+                    let _ = render3d::draw_filled_box(event.draw, bx.aabb, bx.color, WorldDepth::Tested);
+                    if outline && !bx.moving {
+                        let _ = render3d::draw_wireframe_box(
+                            event.draw,
+                            bx.aabb,
+                            0xFF00_0000,
+                            2.0,
+                            WorldDepth::Tested,
+                        );
+                    }
+                }
+                for (a, b, target_box) in frame.shortcuts {
+                    let _ = render3d::draw_line_strip(event.draw, &[a, b], 0xFFFF_0000, 3.0, WorldDepth::Tested);
+                    let _ = render3d::draw_filled_box(event.draw, target_box, 0xCCFF_0000, WorldDepth::Tested);
+                    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5 + 1.0, (a[2] + b[2]) * 0.5];
+                    let _ = render3d::draw_world_text(
+                        event.draw,
+                        mid,
+                        "Shortcut",
+                        0xFFFF_5555,
+                        1.4,
+                        WorldDepth::Tested,
+                    );
+                }
+            }
+        }
+        if let Some((boss, markers)) = vampire_draw {
+            if let Some((bbox, can_steak)) = boss {
+                let c = if can_steak { 0xCCFF_0058 } else { 0x997F_00FF };
+                let _ = render3d::draw_styled_box(
+                    event.draw,
+                    bbox,
+                    c,
+                    BoxStyle::FilledOutline,
+                    WorldDepth::Tested,
+                );
+            }
+            for m in markers {
+                let _ = render3d::draw_styled_box(
+                    event.draw,
+                    m.aabb,
+                    m.color,
+                    BoxStyle::FilledOutline,
+                    WorldDepth::Tested,
+                );
+                if m.beam {
+                    let center = m.aabb.center();
+                    let _ = render3d::draw_beacon_beam(
+                        event.draw,
+                        [center[0].floor() as i32, center[1].floor() as i32, center[2].floor() as i32],
+                        96,
+                        m.color,
+                        WorldDepth::Tested,
+                    );
+                }
+                let center = m.aabb.center();
+                let _ = render3d::draw_world_text(
+                    event.draw,
+                    [center[0], m.aabb.max[1] + 0.6, center[2]],
+                    m.label,
+                    0xFFFF_5555,
+                    1.2,
+                    WorldDepth::Tested,
+                );
+            }
         }
     }
 
@@ -1491,7 +2221,7 @@ impl Hooks for Feet {
         };
 
         let files = host.config_files();
-        let (should_close, pending_open, to_send, rag_actions, pcmd_send, ur_notify, hit_actions, danger_sound) = {
+        let (rag_actions, pcmd_send, hit_actions, danger_sound) = {
             let mut st = self.lock_state();
             st.ensure_loaded(files);
             if let Some(snap) = fresh_snapshot {
@@ -1661,8 +2391,435 @@ impl Hooks for Feet {
                 None
             };
 
-            let ur_notify = superpairs_hit.map(|(name, is_book)| {
-                let trig = st.ultra_rare.trigger(name, is_book, now_ms);
+            (rag_actions, pcmd_send, hit_actions, danger_sound)
+        };
+
+        // Phase 4 per-tick updates (read-only host queries outside the state lock).
+        let (
+            ether_en,
+            nav_en,
+            corpse_path_en,
+            route_en,
+            crux_en,
+            dance_en,
+            enigma_en,
+            parkour_en,
+            vampire_en,
+            mob_bars_en,
+            fix_wither,
+            tick_num,
+        ) = {
+            let st = self.lock_state();
+            let v_en = st.config.module_enabled("vampire_slayer", false);
+            let fw = v_en
+                && st
+                    .config
+                    .setting_bool("vampire_slayer", "fix_sound_spam", true)
+                && st.location.is_current_area(&[Island::Rift]);
+            (
+                st.config.module_enabled("etherwarp_aim", false),
+                st.config.module_enabled("navigation", false),
+                st.config.module_enabled("corpse_pathfinder", false),
+                st.config.module_enabled("route_guide", false),
+                st.config.module_enabled("crux_talisman", false),
+                st.config.module_enabled("dance_room_helper", false),
+                st.config.module_enabled("enigma_souls", false),
+                st.config.module_enabled("mirrorverse_parkour", false),
+                v_en,
+                st.config.module_enabled("mob_health_bars", false),
+                fw,
+                st.ticks.client_ticks,
+            )
+        };
+        self.current_client_tick.store(tick_num, Ordering::Release);
+        self.fix_vampire_sound_spam.store(fix_wither, Ordering::Release);
+
+        let any_p4 = ether_en
+            || nav_en
+            || corpse_path_en
+            || route_en
+            || crux_en
+            || dance_en
+            || enigma_en
+            || parkour_en
+            || vampire_en
+            || mob_bars_en;
+        let p4_player_pos = if playing && any_p4 {
+            host.local_player().and_then(|p| p.entity().position(host))
+        } else {
+            None
+        };
+        let p4_on_ground = if playing && parkour_en {
+            host.local_player()
+                .and_then(|p| p.entity().on_ground(host))
+                .unwrap_or(false)
+        } else {
+            false
+        };
+
+        let ether_result = if playing && ether_en {
+            let only_sneak = self
+                .lock_state()
+                .config
+                .setting_bool("etherwarp_aim", "only_sneaking", true);
+            let sneaking = host
+                .local_player()
+                .and_then(|p| p.entity().is_shift_key_down(host))
+                .unwrap_or(false);
+            if (!only_sneak || sneaking)
+                && let Some(range) = host
+                    .local_held_stack(Hand::Main)
+                    .and_then(|s| etherwarp_range(&s))
+                && let Some(cam) = host.camera()
+                && let Some(level) = host.client_session().client_level()
+            {
+                let eye = [
+                    cam.position[0],
+                    cam.position[1] + f64::from(cam.eye_height),
+                    cam.position[2],
+                ];
+                etherwarp_aim::raycast_etherwarp(eye, cam.yaw, cam.pitch, range, |pos| {
+                    let Some(bk) = level.block(host, pos) else {
+                        return etherwarp_aim::BlockKind::Passable;
+                    };
+                    let id = bk.id(host);
+                    let has_col = !host.block_collision(pos).is_empty();
+                    etherwarp_aim::classify_block_id(&id, has_col)
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let crux_update = if playing && crux_en && tick_num.is_multiple_of(40) {
+            let (compact, show_bonuses, in_rift) = {
+                let st = self.lock_state();
+                let mirrorverse = st
+                    .session
+                    .sidebar_lines
+                    .iter()
+                    .any(|l| l.contains("Mirrorverse"));
+                (
+                    st.config
+                        .setting_bool("crux_talisman", "compact_when_maxed", false),
+                    st.config
+                        .setting_bool("crux_talisman", "show_bonuses", true),
+                    st.location.is_current_area(&[Island::Rift]) && !mirrorverse,
+                )
+            };
+            if in_rift {
+                let mut found_lines = Vec::new();
+                if let Some(inv) = host.local_player().and_then(|p| p.inventory(host)) {
+                    for stack in &inv {
+                        if skyblock_item_id(stack)
+                            .is_some_and(|id| id.starts_with("CRUX_TALISMAN"))
+                        {
+                            let lore = item_lore_plain(stack, host);
+                            let snap = parse_crux_talisman_lore(&lore);
+                            found_lines = format_crux_hud(&snap, compact, show_bonuses);
+                            break;
+                        }
+                    }
+                }
+                Some(found_lines)
+            } else {
+                Some(Vec::new())
+            }
+        } else {
+            None
+        };
+
+        let dance_events: Vec<DanceSoundEvent> = if dance_en {
+            let mut q = self
+                .dance_sound_queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if q.is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut *q)
+            }
+        } else {
+            let mut q = self
+                .dance_sound_queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            q.clear();
+            Vec::new()
+        };
+
+        let mob_bar_scan = if playing && mob_bars_en && tick_num.is_multiple_of(2) {
+            if let (Some(pp), Some(level)) = (p4_player_pos, host.client_session().client_level()) {
+                let max_d = self
+                    .lock_state()
+                    .config
+                    .setting_number("mob_health_bars", "max_distance", 8.0, 64.0, 32.0);
+                let self_id = host.local_player().map(|p| p.entity().id());
+                let min = [pp[0] - max_d, pp[1] - max_d, pp[2] - max_d];
+                let max = [pp[0] + max_d, pp[1] + max_d, pp[2] + max_d];
+                let mut stands: Vec<([f64; 3], String, f64, f64)> = Vec::new();
+                let mut mobs = Vec::new();
+                if let Some(entities) = level.entities_in(host, min, max) {
+                    for ent in &entities {
+                        let kind = ent
+                            .kind(host)
+                            .map(|k| k.id(host))
+                            .unwrap_or_default();
+                        if kind == "minecraft:armor_stand" {
+                            if let Ok(Some(txt)) = ent.custom_name(host)
+                                && let Ok(plain) = host.text_string(&txt)
+                                && let Some(pos) = ent.position(host)
+                                && let Some((name, hp, max_hp)) =
+                                    mob_health_bars::parse_skyblock_mob_hp(&plain)
+                            {
+                                stands.push((pos, name, hp, max_hp));
+                            }
+                            continue;
+                        }
+                        if Some(ent.id()) == self_id {
+                            continue;
+                        }
+                        if host
+                            .client_entity_flags(*ent)
+                            .is_some_and(|f| f.invisible)
+                        {
+                            continue;
+                        }
+                        let Some(snap) = host.client_living_snapshot(*ent) else {
+                            continue;
+                        };
+                        if snap.alive == Some(false) {
+                            continue;
+                        }
+                        let (Some(hp), Some(max_hp)) = (snap.health, snap.max_health) else {
+                            continue;
+                        };
+                        if max_hp <= 0.0 {
+                            continue;
+                        }
+                        let Some(bbox) = ent.bounding_box(host) else {
+                            continue;
+                        };
+                        let name = ent.name(host).unwrap_or_default();
+                        mobs.push((bbox, name, f64::from(hp), f64::from(max_hp)));
+                    }
+                }
+                let mut entries = Vec::with_capacity(mobs.len());
+                for (bbox, fallback_name, fallback_hp, fallback_max) in mobs {
+                    let cx = (bbox[0][0] + bbox[1][0]) * 0.5;
+                    let cz = (bbox[0][2] + bbox[1][2]) * 0.5;
+                    let matched = stands.iter().find(|(sp, _, _, _)| {
+                        (sp[0] - cx).abs() < 1.5
+                            && (sp[2] - cz).abs() < 1.5
+                            && sp[1] >= bbox[0][1] - 0.5
+                            && sp[1] <= bbox[1][1] + 2.5
+                    });
+                    let (name, hp, max_hp) = match matched {
+                        Some((_, n, h, m)) => (n.clone(), *h, *m),
+                        None => (fallback_name, fallback_hp, fallback_max),
+                    };
+                    entries.push(MobBarEntry {
+                        anchor: [cx, bbox[1][1] + 0.35, cz],
+                        name,
+                        hp,
+                        max_hp,
+                    });
+                }
+                Some(entries)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let vampire_scan = if playing && vampire_en && tick_num.is_multiple_of(2) {
+            let in_rift = self
+                .lock_state()
+                .location
+                .is_current_area(&[Island::Rift]);
+            if in_rift
+                && let (Some(pp), Some(level)) =
+                    (p4_player_pos, host.client_session().client_level())
+            {
+                let min = [pp[0] - 24.0, pp[1] - 12.0, pp[2] - 24.0];
+                let max = [pp[0] + 24.0, pp[1] + 12.0, pp[2] + 24.0];
+                let mut boss_cand: Option<(u32, Aabb)> = None;
+                let mut steak_tag = false;
+                let mut twinclaws_tag = false;
+                let mut markers = Vec::new();
+                if let Some(entities) = level.entities_in(host, min, max) {
+                    for ent in &entities {
+                        let kind = ent.kind(host).map(|k| k.id(host)).unwrap_or_default();
+                        if kind == "minecraft:armor_stand" {
+                            if let Ok(Some(txt)) = ent.custom_name(host)
+                                && let Ok(plain) = host.text_string(&txt)
+                            {
+                                if is_steakable_tag(&plain) {
+                                    steak_tag = true;
+                                }
+                                if is_twinclaws_tag(&plain) {
+                                    twinclaws_tag = true;
+                                }
+                                if let Some(eff) = classify_effect_tag(&plain)
+                                    && let Some(pos) = ent.position(host)
+                                {
+                                    let (label, color) = match eff {
+                                        VampireEffect::Ichor => ("Ichor", 0xC764_0058),
+                                        VampireEffect::Spring => ("Spring", 0xC788_00AA),
+                                    };
+                                    markers.push(VampireMarker {
+                                        aabb: Aabb::from_block([
+                                            pos[0].floor() as i32,
+                                            pos[1].floor() as i32,
+                                            pos[2].floor() as i32,
+                                        ]),
+                                        label,
+                                        color,
+                                        beam: matches!(eff, VampireEffect::Ichor),
+                                    });
+                                }
+                            }
+                        } else if boss_cand.is_none()
+                            && let Some(name) = ent.name(host)
+                            && is_bloodfiend_name(&name)
+                            && let Some(bb) = ent.bounding_box(host)
+                        {
+                            boss_cand = Some((ent.id(), Aabb::new(bb[0], bb[1])));
+                        }
+                    }
+                }
+                Some((boss_cand.map(|(id, bb)| (id, bb, steak_tag)), twinclaws_tag, markers))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let corpse_scan = if playing && corpse_path_en && tick_num.is_multiple_of(10) {
+            let in_shaft = self
+                .lock_state()
+                .location
+                .is_current_area(&[Island::Mineshaft]);
+            if in_shaft
+                && let (Some(pp), Some(level)) =
+                    (p4_player_pos, host.client_session().client_level())
+            {
+                let min = [pp[0] - 64.0, pp[1] - 32.0, pp[2] - 64.0];
+                let max = [pp[0] + 64.0, pp[1] + 32.0, pp[2] + 64.0];
+                let mut found = Vec::new();
+                if let Some(entities) = level.entities_in(host, min, max) {
+                    for ent in &entities {
+                        let kind = ent.kind(host).map(|k| k.id(host)).unwrap_or_default();
+                        if kind != "minecraft:armor_stand" {
+                            continue;
+                        }
+                        if let Ok(Some(txt)) = ent.custom_name(host)
+                            && let Ok(plain) = host.text_string(&txt)
+                            && (plain.contains("Frozen Corpse")
+                                || plain.contains("Lapis Corpse")
+                                || plain.contains("Tungsten Corpse")
+                                || plain.contains("Umber Corpse")
+                                || plain.contains("Vanguard Corpse"))
+                            && let Some(pos) = ent.position(host)
+                        {
+                            found.push((
+                                plain,
+                                [
+                                    pos[0].floor() as i32,
+                                    pos[1].floor() as i32,
+                                    pos[2].floor() as i32,
+                                ],
+                            ));
+                        }
+                    }
+                }
+                Some(found)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let corpse_solve_input = if playing && corpse_path_en {
+            let st = self.lock_state();
+            if st.corpse_path.dirty
+                && tick_num.saturating_sub(st.corpse_path.last_solve_tick) >= 10
+                && let Some(pp) = p4_player_pos
+            {
+                let targets = st.corpse_path.active_spots();
+                (!targets.is_empty()).then_some((pp, targets))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let corpse_tour_out = corpse_solve_input.and_then(|(pp, targets)| {
+            let level = host.client_session().client_level()?;
+            let start = [
+                pp[0].floor() as i32,
+                pp[1].floor() as i32,
+                pp[2].floor() as i32,
+            ];
+            let mut pts = Vec::with_capacity(targets.len() + 1);
+            pts.push(start);
+            for &(_, p) in &targets {
+                pts.push(p);
+            }
+            let grid = VoxelGrid::from_sampler(&pts, 8, 6, 8, |pos| {
+                let Some(bk) = level.block(host, pos) else {
+                    return corpse_pathfinder::UNLOADED;
+                };
+                let id = bk.id(host);
+                let max_y = host
+                    .block_collision(pos)
+                    .into_iter()
+                    .map(|b| b[4])
+                    .reduce(f64::max);
+                corpse_pathfinder::classify_voxel(&id, max_y)
+            });
+            Some(corpse_pathfinder::solve_tour(&grid, start, &targets, 60_000))
+        });
+
+        let route_update = if playing && route_en && tick_num.is_multiple_of(10) {
+            let in_dungeon = self
+                .lock_state()
+                .location
+                .is_current_area(&[Island::Dungeon]);
+            if in_dungeon
+                && let (Some(pp), Some(level)) =
+                    (p4_player_pos, host.client_session().client_level())
+            {
+                let mut st = self.lock_state();
+                let floor = route_guide::detect_dungeon_floor(&st.session.sidebar_lines);
+                st.route_guide.floor = floor;
+                st.route_guide.in_boss = route_guide::is_in_boss_area(floor, pp[0], pp[2]);
+                if !st.route_guide.in_boss {
+                    st.route_guide.identify_and_update(
+                        [
+                            pp[0].floor() as i32,
+                            pp[1].floor() as i32,
+                            pp[2].floor() as i32,
+                        ],
+                        tick_num,
+                        |pos| level.block(host, pos).map(|b| b.id(host)),
+                    );
+                }
+            }
+            false
+        } else {
+            false
+        };
+        let _ = route_update;
+
+        let ur_notify = superpairs_hit.map(|(name, is_book)| {
+                let trig = self.lock_state().ultra_rare.trigger(name, is_book, now_ms);
+                let st = self.lock_state();
                 (
                     trig,
                     st.config
@@ -1671,6 +2828,155 @@ impl Hooks for Feet {
                         .setting_bool("ultra_rare_book_alert", "chat", true),
                 )
             });
+
+        let files = host.config_files();
+        let (
+            should_close,
+            pending_open,
+            to_send,
+            vamp_sound,
+            nav_msg,
+        ) = {
+            let mut st = self.lock_state();
+            st.ensure_loaded(files);
+            st.last_player_pos = p4_player_pos;
+            st.last_player_on_ground = p4_on_ground;
+            st.etherwarp_hit = ether_result;
+            if let Some(lines) = crux_update {
+                st.crux.lines = lines;
+            }
+            if let Some(bars) = mob_bar_scan {
+                st.mob_bars.bars = bars;
+            }
+            if let Some(found_corpses) = corpse_scan {
+                for (label, pos) in found_corpses {
+                    st.corpse_path.register_corpse(&label, pos);
+                }
+            }
+            if let Some(tour) = corpse_tour_out {
+                st.corpse_path.tour = tour;
+                st.corpse_path.dirty = false;
+                st.corpse_path.last_solve_tick = tick_num;
+            }
+            let vamp_sound = if let Some((boss, twin, markers)) = vampire_scan {
+                let sa = st.config.setting_bool("vampire_slayer", "steak_alert", true);
+                let ta = st
+                    .config
+                    .setting_bool("vampire_slayer", "twinclaws_alert", true);
+                let td = st
+                    .config
+                    .setting_number("vampire_slayer", "twinclaws_delay", 0.0, 1000.0, 0.0)
+                    as u64;
+                st.vampire.update_scan(
+                    boss,
+                    twin,
+                    markers,
+                    now_ms,
+                    VampireScanConfig {
+                        steak_alert: sa,
+                        twinclaws_alert: ta,
+                        twinclaws_delay_ms: td,
+                    },
+                )
+            } else {
+                false
+            };
+
+            if dance_en {
+                let in_rift = st.location.is_current_area(&[Island::Rift]);
+                if in_rift {
+                    let RuntimeState {
+                        repo, http_queue, ..
+                    } = &mut *st;
+                    repo.ensure_loaded("DanceRoomInstructions", files, http_queue, false);
+                    if st.dance_room.instructions.is_empty()
+                        && let Some(json) = st.repo.get("DanceRoomInstructions").cloned()
+                    {
+                        st.dance_room.load_from_repo(&json);
+                    }
+                }
+                st.dance_room.on_tick(in_rift, p4_player_pos);
+                for ev in dance_events {
+                    st.dance_room.on_sound(ev);
+                }
+            }
+            if enigma_en && st.location.is_current_area(&[Island::Rift]) {
+                let RuntimeState {
+                    repo, http_queue, ..
+                } = &mut *st;
+                repo.ensure_loaded("EnigmaSouls", files, http_queue, false);
+                if st.enigma.souls.is_empty()
+                    && let Some(json) = st.repo.get("EnigmaSouls").cloned()
+                {
+                    st.enigma.load_repo(&json);
+                }
+            }
+            if parkour_en && st.location.is_current_area(&[Island::Rift]) {
+                for name in [
+                    "RiftLavaMazeParkour",
+                    "RiftUpsideDownParkour",
+                    "RiftTubulator",
+                ] {
+                    let RuntimeState {
+                        repo, http_queue, ..
+                    } = &mut *st;
+                    repo.ensure_loaded(name, files, http_queue, false);
+                }
+                if st.parkour.lava_maze.is_none()
+                    && let Some(j) = st.repo.get("RiftLavaMazeParkour").cloned()
+                {
+                    st.parkour.lava_maze =
+                        ParkourCourse::from_json(&j, [0.0, 0.0, 0.0], 1.0, 1.5);
+                }
+                if st.parkour.upside_down.is_none()
+                    && let Some(j) = st.repo.get("RiftUpsideDownParkour").cloned()
+                {
+                    st.parkour.upside_down =
+                        ParkourCourse::from_json(&j, [0.0, 0.0, 0.0], 1.0, 1.5);
+                }
+                if st.parkour.tubulator.is_none()
+                    && let Some(j) = st.repo.get("RiftTubulator").cloned()
+                {
+                    st.parkour.tubulator =
+                        ParkourCourse::from_json(&j, [0.0, 0.0, 0.0], 1.0, 1.5);
+                }
+            }
+
+            let mut nav_msg = None;
+            if nav_en {
+                let desired =
+                    navigation::island_graph_name(st.location.current_area, &st.session.sidebar_lines);
+                if desired != st.navigation.loaded_graph_name {
+                    st.navigation.loaded_graph_name = desired;
+                    st.navigation.graph = None;
+                }
+                if let Some(name) = desired {
+                    let path = format!("island_graphs/{name}");
+                    let RuntimeState {
+                        repo, http_queue, ..
+                    } = &mut *st;
+                    repo.ensure_loaded(&path, files, http_queue, false);
+                    if st.navigation.graph.is_none()
+                        && let Some(json) = st.repo.get(&path).cloned()
+                    {
+                        st.navigation.graph = Graph::from_json(&json);
+                        if let Some(pp) = p4_player_pos {
+                            st.navigation.recompute_path(pp);
+                        }
+                    }
+                }
+                if let Some(pp) = p4_player_pos
+                    && let Some(reached) = st.navigation.on_tick(pp)
+                {
+                    nav_msg = Some(format!("Feet: navigation reached {reached}!"));
+                } else if st.config.setting_choice("navigation", "feedback_mode", 3, 0) == 1
+                    && let Some(txt) = st.navigation.progress_text.clone()
+                    && now_ms.saturating_sub(st.navigation.last_chat_ms) >= 1_000
+                {
+                    st.navigation.last_chat_ms = now_ms;
+                    nav_msg = Some(format!("Feet: {txt}"));
+                }
+            }
 
             let RuntimeState {
                 http_queue,
@@ -1690,13 +2996,20 @@ impl Hooks for Feet {
                 close,
                 st.pending_open,
                 to_send,
-                rag_actions,
-                pcmd_send,
-                ur_notify,
-                hit_actions,
-                danger_sound,
+                vamp_sound,
+                nav_msg,
             )
         };
+
+        if vamp_sound {
+            let _ = host.play_local_sound(
+                &SoundPlay::ui("minecraft:block.note_block.pling").with_pitch(1.5),
+                0,
+            );
+        }
+        if let Some(msg) = nav_msg {
+            let _ = host.chat_line(Text::literal(msg));
+        }
 
         dispatch_ragnarock_actions(host, rag_actions);
         dispatch_hit_actions(host, hit_actions);
@@ -1940,6 +3253,244 @@ impl Hooks for Feet {
                     sub,
                     color,
                 );
+            }
+        }
+
+        // Phase 4 HUDs and 2D projections
+        if st.config.module_enabled("etherwarp_aim", false)
+            && st.config.setting_bool("etherwarp_aim", "hud_dot", false)
+            && let Some(hit) = st.etherwarp_hit
+        {
+            let show_fail = st.config.setting_bool("etherwarp_aim", "show_fail", true);
+            if (hit.valid || show_fail)
+                && let Some(ndc) = host.project([
+                    f64::from(hit.pos[0]) + 0.5,
+                    f64::from(hit.pos[1]) + 0.5,
+                    f64::from(hit.pos[2]) + 0.5,
+                ])
+            {
+                let [w, h] = event.draw.size();
+                let sx = (ndc[0] + 1.0) * 0.5 * w;
+                let sy = (1.0 - ndc[1]) * 0.5 * h;
+                let sz = st
+                    .config
+                    .setting_number("etherwarp_aim", "dot_size", 2.0, 12.0, 4.0)
+                    as f32;
+                let color = if hit.valid { 0xFF55_FF55 } else { 0xFFFF_5555 };
+                event.draw.fill([sx - sz * 0.5, sy - sz * 0.5, sz, sz], color);
+            }
+        }
+
+        if st.config.module_enabled("navigation", false)
+            && st.config.setting_choice("navigation", "feedback_mode", 3, 0) == 0
+            && let Some(text) = &st.navigation.progress_text
+        {
+            hud::render_lines_hud(
+                event.draw,
+                &NAV_HUD,
+                &st.config,
+                std::slice::from_ref(text),
+                Some(0x7300_0000),
+                0xFFFF_EE55,
+            );
+        }
+
+        if st.config.module_enabled("corpse_pathfinder", false)
+            && let Some(pp) = st.last_player_pos
+            && let Some(text) = st.corpse_path.hud_text(pp)
+        {
+            hud::render_lines_hud(
+                event.draw,
+                &CORPSE_PATH_HUD,
+                &st.config,
+                &[text],
+                Some(0x7300_0000),
+                0xFF55_FF55,
+            );
+        }
+
+        if st.config.module_enabled("route_guide", false)
+            && st.config.setting_bool("route_guide", "offscreen_arrow", true)
+            && st.location.is_current_area(&[Island::Dungeon])
+            && let Some((pos, color)) = st
+                .route_guide
+                .active_world_waypoints()
+                .first()
+                .map(|(_, p, c)| (*p, *c))
+            && let Some(ndc) = host.project([
+                f64::from(pos[0]) + 0.5,
+                f64::from(pos[1]) + 0.5,
+                f64::from(pos[2]) + 0.5,
+            ])
+            && (ndc[0].abs() > 0.92 || ndc[1].abs() > 0.92)
+        {
+            let [w, h] = event.draw.size();
+            let sx = ((ndc[0].clamp(-0.92, 0.92) + 1.0) * 0.5 * w).clamp(8.0, (w - 16.0).max(8.0));
+            let sy = ((1.0 - ndc[1].clamp(-0.92, 0.92)) * 0.5 * h).clamp(8.0, (h - 16.0).max(8.0));
+            event.draw.fill([sx - 4.0, sy - 4.0, 8.0, 8.0], color);
+        }
+
+        if st.config.module_enabled("crux_talisman", false)
+            && st.location.is_current_area(&[Island::Rift])
+            && !st.crux.lines.is_empty()
+        {
+            hud::render_lines_hud(
+                event.draw,
+                &CRUX_HUD,
+                &st.config,
+                &st.crux.lines,
+                Some(0x7300_0000),
+                0xFFFF_FFFF,
+            );
+        }
+
+        if st.config.module_enabled("dance_room_helper", false) {
+            let max_lines = st
+                .config
+                .setting_number("dance_room_helper", "lines_to_show", 1.0, 10.0, 3.0)
+                as usize;
+            let lines = st.dance_room.hud_lines(max_lines);
+            if !lines.is_empty() {
+                hud::render_lines_hud(
+                    event.draw,
+                    &DANCE_ROOM_HUD,
+                    &st.config,
+                    &lines,
+                    Some(0x7300_0000),
+                    0xFFFF_EE55,
+                );
+            }
+        }
+
+        if st.config.module_enabled("vampire_slayer", false)
+            && let Some((title, sub, color)) = st.vampire.active_callout(now_ms)
+        {
+            hud::render_callout_hud(
+                event.draw,
+                &VAMPIRE_ALERT_HUD,
+                &st.config,
+                title,
+                sub,
+                color,
+            );
+        }
+
+        if st.config.module_enabled("armor_hud", false) {
+            let slots = [
+                EquipmentSlot::Head,
+                EquipmentSlot::Chest,
+                EquipmentSlot::Legs,
+                EquipmentSlot::Feet,
+            ];
+            let stacks: Vec<_> = slots
+                .iter()
+                .filter_map(|&slot| host.local_equipment(slot))
+                .collect();
+            if !stacks.is_empty() {
+                let horiz = st.config.setting_bool("armor_hud", "horizontal", false);
+                let show_dur = st.config.setting_bool("armor_hud", "show_durability", true);
+                let mode = DurabilityMode::from_choice(st.config.setting_choice(
+                    "armor_hud",
+                    "durability_mode",
+                    3,
+                    0,
+                ));
+                let bg = st.config.setting_bool("armor_hud", "background", false);
+                let base = armor_hud::armor_hud_base_size(stacks.len(), horiz, show_dur);
+                let stored = st.config.hud_pos(ARMOR_HUD.id, ARMOR_HUD.default_pos);
+                let g_scale = st
+                    .config
+                    .setting_number("click_gui", "hud_scale", 0.5, 2.0, 1.0)
+                    as f32;
+                let scale = (stored.scale * g_scale).clamp(0.5, 3.0);
+                let rect = hud::hud_rect(
+                    &core::config::HudPosition { scale, ..stored },
+                    event.draw.size(),
+                    base,
+                );
+                if bg {
+                    event.draw.fill(rect, 0x7300_0000);
+                }
+                for (i, stack) in stacks.iter().enumerate() {
+                    let (ix, iy) = if horiz {
+                        (
+                            rect[0] + (2.0 + i as f32 * if show_dur { 34.0 } else { 18.0 }) * scale,
+                            rect[1] + 2.0 * scale,
+                        )
+                    } else {
+                        (rect[0] + 2.0 * scale, rect[1] + (2.0 + i as f32 * 18.0) * scale)
+                    };
+                    let _ = event.draw.item_stack(stack, [ix, iy], 16.0 * scale);
+                    if show_dur
+                        && let Some(max_d) = host.max_damage(stack.item())
+                        && let Some((txt, col)) =
+                            armor_hud::format_durability(stack.damage(), max_d, mode)
+                    {
+                        let (tx, ty) = if horiz {
+                            (ix, iy + 17.0 * scale)
+                        } else {
+                            (ix + 19.0 * scale, iy + 4.0 * scale)
+                        };
+                        event.draw.text_scaled(&txt, [tx, ty], col, true, scale);
+                    }
+                }
+            }
+        }
+
+        if st.config.module_enabled("mob_health_bars", false) && !st.mob_bars.bars.is_empty() {
+            let show_name = st.config.setting_bool("mob_health_bars", "show_name", true);
+            let show_nums = st
+                .config
+                .setting_bool("mob_health_bars", "show_numbers", true);
+            let bar_w = st
+                .config
+                .setting_number("mob_health_bars", "bar_width", 24.0, 80.0, 44.0)
+                as f32;
+            let [sw, sh] = event.draw.size();
+            for entry in &st.mob_bars.bars {
+                let Some(ndc) = host.project(entry.anchor) else {
+                    continue;
+                };
+                if ndc[0].abs() > 1.05 || ndc[1].abs() > 1.05 {
+                    continue;
+                }
+                let sx = (ndc[0] + 1.0) * 0.5 * sw;
+                let sy = (1.0 - ndc[1]) * 0.5 * sh;
+                let ratio = if entry.max_hp > 0.0 {
+                    (entry.hp / entry.max_hp).clamp(0.0, 1.0) as f32
+                } else {
+                    0.0
+                };
+                let bar_x = sx - bar_w * 0.5;
+                let bar_h = 4.0;
+                event
+                    .draw
+                    .fill([bar_x - 1.0, sy - 1.0, bar_w + 2.0, bar_h + 2.0], 0xAA00_0000);
+                event.draw.fill(
+                    [bar_x, sy, bar_w * ratio, bar_h],
+                    mob_health_bars::health_bar_color(ratio),
+                );
+                if show_name && !entry.name.is_empty() {
+                    let nw = event.draw.text_width(&entry.name);
+                    event
+                        .draw
+                        .text_scaled(&entry.name, [sx - nw * 0.4, sy - 8.5], 0xFFFF_FFFF, true, 0.8);
+                }
+                if show_nums {
+                    let hp_txt = format!(
+                        "{}/{}",
+                        mob_health_bars::format_hp_compact(entry.hp),
+                        mob_health_bars::format_hp_compact(entry.max_hp)
+                    );
+                    let hw = event.draw.text_width(&hp_txt);
+                    event.draw.text_scaled(
+                        &hp_txt,
+                        [sx - hw * 0.375, sy + bar_h + 1.5],
+                        0xFFDD_DDDD,
+                        true,
+                        0.75,
+                    );
+                }
             }
         }
     }

@@ -61,6 +61,54 @@ pub fn skyblock_item_id(stack: &ItemStack) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Read an integer attribute from `custom_data`.
+pub fn skyblock_custom_data_int(stack: &ItemStack, key: &str) -> Option<i32> {
+    let nbt = stack.components()?.as_nbt();
+    let custom_data = nbt
+        .iter()
+        .find(|(k, _)| {
+            let ks = k.to_string_lossy();
+            ks == "minecraft:custom_data" || ks == "custom_data"
+        })
+        .map(|(_, v)| v)?;
+    let Tag::Compound(map) = custom_data else {
+        return None;
+    };
+    map.iter()
+        .find(|(k, _)| k.to_string_lossy() == key)
+        .and_then(|(_, v)| match v {
+            Tag::Byte(b) => Some(i32::from(*b)),
+            Tag::Short(s) => Some(i32::from(*s)),
+            Tag::Int(i) => Some(*i),
+            Tag::Long(l) => i32::try_from(*l).ok(),
+            _ => None,
+        })
+}
+
+/// Read a boolean attribute from `custom_data` (handles byte/int 1 as true).
+pub fn skyblock_custom_data_bool(stack: &ItemStack, key: &str) -> bool {
+    skyblock_custom_data_int(stack, key).is_some_and(|v| v != 0)
+}
+
+/// Return the Etherwarp teleport range for a held SkyBlock item, if Etherwarp-capable.
+pub fn etherwarp_range(stack: &ItemStack) -> Option<f64> {
+    let id = skyblock_item_id(stack)?;
+    let capable = id == "ETHERWARP_CONDUIT"
+        || (matches!(
+            id.as_str(),
+            "ASPECT_OF_THE_END"
+                | "ASPECT_OF_THE_VOID"
+                | "ASPECT_OF_THE_LEECH_1"
+                | "ASPECT_OF_THE_LEECH_2"
+                | "ASPECT_OF_THE_LEECH_3"
+        ) && skyblock_custom_data_bool(stack, "ethermerge"));
+    if !capable {
+        return None;
+    }
+    let tuned = skyblock_custom_data_int(stack, "tuned_transmission").unwrap_or(0);
+    Some(57.0 + tuned.clamp(0, 4) as f64)
+}
+
 /// Render an item stack's lore lines to plain strings.
 pub fn item_lore_plain(stack: &ItemStack, host: &dyn ClientHost) -> Vec<String> {
     stack
