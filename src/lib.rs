@@ -6,13 +6,15 @@ use core::config::{FeetConfig, MOD_VERSION, load_config, save_config};
 use core::http::HttpQueue;
 use core::hud::{
     self, ALL_HUDS, ARMOR_HUD, ARMOR_STACKS_HUD, ARROW_POISONS_HUD, CORPSE_PATH_HUD,
-    CORPSE_PROFIT_HUD, CPS_HUD, CRUX_HUD, DANCE_ROOM_HUD, EATEN_TIMER_HUD, EditorAction,
-    HudEditorState, KUUDRA_HIT_ALERT_HUD, KUUDRA_HITS_HUD, KUUDRA_REMINDER_HUD, NAV_HUD,
-    P5_COUNTDOWN_HUD, P5_DANGER_HUD, RAGNAROCK_HUD, SOLO_DPS_HUD, STOMACH_HP_HUD, ULTRA_RARE_HUD,
-    VAMPIRE_ALERT_HUD,
+    CORPSE_PROFIT_HUD, CPS_HUD, CROESUS_ALERT_HUD, CROESUS_LIST_HUD, CRUX_HUD, DANCE_ROOM_HUD,
+    EATEN_TIMER_HUD, EditorAction, HudEditorState, KUUDRA_HIT_ALERT_HUD, KUUDRA_HITS_HUD,
+    KUUDRA_REMINDER_HUD, NAV_HUD, P5_COUNTDOWN_HUD, P5_DANGER_HUD, RAGNAROCK_HUD, SACK_VALUE_HUD,
+    SOLO_DPS_HUD, STOMACH_HP_HUD, TIMECHARM_HUD, ULTRA_RARE_HUD, VAMPIRE_ALERT_HUD,
 };
 use core::item::{
-    etherwarp_range, item_hover_name_plain, item_lore_plain, item_weapon_strength, skyblock_item_id,
+    etherwarp_range, item_dyed_color, item_hover_name_plain, item_lore_plain,
+    item_weapon_strength, skyblock_custom_data_int, skyblock_custom_data_string,
+    skyblock_enchantments, skyblock_item_id,
 };
 use core::location::{Island, LocationState};
 use core::party::PartyState;
@@ -41,6 +43,9 @@ use features::rift::crux_talisman::{CruxTalismanState, format_crux_hud, parse_cr
 use features::rift::dance_room::{DanceRoomState, DanceSoundEvent, classify_dance_sound};
 use features::rift::enigma_souls::{EnigmaSoulsState, is_enigma_unlock_chat};
 use features::rift::mirrorverse_parkour::{MirrorverseParkourState, ParkourCourse};
+use features::rift::timecharm_guide::{
+    TimecharmGuideState, parse_effigies_repo, solve_barry_answer, standing_effigies,
+};
 use features::rift::vampire_slayer::{
     VampireEffect, VampireMarker, VampireScanConfig, VampireSlayerState, classify_effect_tag,
     is_bloodfiend_name, is_steakable_tag, is_twinclaws_tag,
@@ -50,7 +55,20 @@ use features::skyblock::corpse_pathfinder::{self, CorpsePathfinderState, VoxelGr
 use features::skyblock::corpse_profit::{
     self, CorpseChatReport, CorpseProfitState, CorpseScope, in_glacite_area,
 };
+use features::skyblock::croesus_profit::{
+    self, ChestPreview, ChestReward, CroesusProfitState, KuudraKey, KuudraPetRarity,
+    is_croesus_run_title, is_dungeon_chest_title, is_kuudra_chest_title, parse_coin_cost,
+    parse_croesus_slot_lore,
+};
+use features::skyblock::dye_preview::{DYES_URL, DyePreviewState, DyeUiAction};
+use features::skyblock::item_list::{self, ItemListState};
+use features::skyblock::magical_power::{
+    self, MagicalPowerState, OwnedAccessory, parse_accessory_bag_title,
+};
 use features::skyblock::navigation::{self, Graph, NavigationState};
+use features::skyblock::sack_value::{
+    SackEntry, SackValueState, instant_sell_price, is_sack_title, parse_stored_amount,
+};
 use features::skyblock::party_commands::{
     self, PartyCmdAction, PartyCmdConfig, PartyCmdContext, PartyCmdMode, PartyCommandsState,
 };
@@ -67,12 +85,12 @@ use mod_api::{
     ClientHttpResponseEvent, ClientLevelLoadEvent, ClientLevelUnloadEvent, ClientPacketEvent,
     ClientPacketSendEvent, ClientPlayerLoggingOutEvent, ClientTickPostEvent, Command, CommandEvent,
     ConfigFiles, EquipmentSlot, Flow, Hand, Hooks, HttpFailure, HttpOutcome, InputKeyEvent,
-    KeyAction, KeyConflictContext, KeyRegistration, LoopContext, MenuSlotKind,
+    ItemTooltipEvent, KeyAction, KeyConflictContext, KeyRegistration, LoopContext, MenuSlotKind,
     MouseButtonPostEvent, PlaySoundEvent, RegisterClientCommandsEvent, Registrar,
     RegistrationContext, RenderGuiPostEvent, ScreenCharTypedPreEvent, ScreenClosingEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent, SoundPlay,
-    SubmitCustomGeometryEvent, Text, TextHover, WorldDepth,
+    ScreenExclusionAreasEvent, ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent,
+    ScreenRenderPostEvent, SoundPlay, SubmitCustomGeometryEvent, Text, TextHover, WorldDepth,
 };
 use mod_api::text::{TextClick, TextStyle};
 use std::sync::Mutex;
@@ -138,6 +156,13 @@ struct RuntimeState {
     mob_bars: MobHealthBarsState,
     last_player_pos: Option<[f64; 3]>,
     last_player_on_ground: bool,
+    // Phase 5 container overlays, tooltips & custom screens
+    croesus: CroesusProfitState,
+    sack_value: SackValueState,
+    magical_power: MagicalPowerState,
+    item_list: ItemListState,
+    dye_preview: DyePreviewState,
+    timecharm: TimecharmGuideState,
 }
 
 impl Default for RuntimeState {
@@ -193,6 +218,12 @@ impl Default for RuntimeState {
             mob_bars: MobHealthBarsState::default(),
             last_player_pos: None,
             last_player_on_ground: false,
+            croesus: CroesusProfitState::default(),
+            sack_value: SackValueState::default(),
+            magical_power: MagicalPowerState::default(),
+            item_list: ItemListState::default(),
+            dye_preview: DyePreviewState::default(),
+            timecharm: TimecharmGuideState::default(),
         }
     }
 }
@@ -220,6 +251,18 @@ impl RuntimeState {
         if !self.route_guide.waypoints_loaded {
             self.route_guide.reload_waypoints(files);
         }
+        if !self.sack_value.loaded {
+            self.sack_value.load(files);
+        }
+        if !self.magical_power.loaded {
+            self.magical_power.load(files);
+        }
+        if !self.dye_preview.loaded {
+            self.dye_preview.load(files);
+        }
+        if !self.timecharm.loaded {
+            self.timecharm.load(files);
+        }
     }
 
     fn flush_if_dirty(&mut self, files: &dyn ConfigFiles) {
@@ -240,6 +283,10 @@ impl RuntimeState {
             self.corpse_profit.total_dirty = false;
         }
         self.enigma.save_if_dirty(files);
+        self.sack_value.save_if_dirty(files);
+        self.magical_power.save_if_dirty(files);
+        self.dye_preview.save_if_dirty(files);
+        self.timecharm.save_if_dirty(files);
     }
 
     fn reset_connection_state(&mut self, connected: bool, external_server: bool) {
@@ -614,6 +661,9 @@ impl Hooks for Feet {
             "feet pcmd bl remove <name:word>",
             "feet corpse reset session",
             "feet corpse reset alltime",
+            "feet dye",
+            "feet timecharm",
+            "feet timecharm reset",
             "feet routes reload",
             "feet enigma mark",
             "feet enigma reset",
@@ -766,6 +816,25 @@ impl Hooks for Feet {
                         Some("Cleared all-time corpse profit stats.".to_owned()),
                         Vec::new(),
                     )
+                }
+                FeetCommand::OpenDyePreview => {
+                    if !st.dye_preview.dyes_requested {
+                        st.dye_preview.dyes_requested = true;
+                        st.http_queue
+                            .enqueue(DYES_URL, core::http::HttpPurpose::DyeList);
+                    }
+                    st.pending_open = Some((ActiveScreen::DyePreview, 5));
+                    st.pending_close = false;
+                    (None, Vec::new())
+                }
+                FeetCommand::TimecharmStatus => {
+                    let lines = st.timecharm.hud_lines().join(" | ");
+                    (Some(format!("Timecharm Guide: {lines}")), Vec::new())
+                }
+                FeetCommand::TimecharmReset => {
+                    st.timecharm.reset();
+                    st.flush_if_dirty(files);
+                    (Some("Reset Timecharm Guide progress.".to_owned()), Vec::new())
                 }
                 FeetCommand::RoutesReload => {
                     let count = st.route_guide.reload_waypoints(files);
@@ -1160,7 +1229,7 @@ impl Hooks for Feet {
         let time_label = format!("{hh:02}:{mm:02}:{ss:02} UTC");
 
         let files = host.config_files();
-        let (rag_actions, pcmd_actions, corpse_report, clock_params, hit_actions, hollow_sound) = {
+        let (rag_actions, pcmd_actions, corpse_report, clock_params, hit_actions, hollow_sound, barry_answer) = {
             let mut st = self.lock_state();
             st.ensure_loaded(files);
             st.party
@@ -1261,6 +1330,21 @@ impl Hooks for Feet {
             {
                 st.enigma.mark_nearest(pp);
             }
+            let barry_answer = if st.config.module_enabled("timecharm_guide", false) {
+                let in_rift = st.location.is_current_area(&[Island::Rift]);
+                st.timecharm.on_chat(&plain, in_rift);
+                if in_rift
+                    && st
+                        .config
+                        .setting_bool("timecharm_guide", "correct_answers", true)
+                {
+                    solve_barry_answer(&plain)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
 
             let clock_params = if st.config.module_enabled("clock", false) {
                 Some((
@@ -1285,8 +1369,18 @@ impl Hooks for Feet {
                 clock_params,
                 hit_actions,
                 hollow_sound,
+                barry_answer,
             )
         };
+
+        if let Some(ans) = barry_answer {
+            let mut style = TextStyle::default();
+            style.color = Some("#55ff55".to_owned());
+            let mut tip = Text::literal("Feet » Correct answer: ");
+            tip.children
+                .push(Text::literal(format!("[{ans}]")).with_style(style));
+            let _ = host.chat_line(tip);
+        }
 
         if let Some((fmt, mode, speed, wave)) = clock_params {
             *event.message = clock::prepend_timestamp(event.message, now_ms, fmt, mode, speed, wave);
@@ -1318,6 +1412,14 @@ impl Hooks for Feet {
             let Some(purpose) = st.http_queue.on_response(event.token) else {
                 return;
             };
+            if matches!(purpose, core::http::HttpPurpose::DyeList) {
+                if let HttpOutcome::Response { status: 200, body } = event.outcome {
+                    st.dye_preview.on_dyes_http(body.as_slice(), files);
+                } else {
+                    st.dye_preview.dyes_requested = false;
+                }
+                return;
+            }
             if let core::http::HttpPurpose::SkyHanniRepo { path } = purpose {
                 let ok = match event.outcome {
                     HttpOutcome::Response { status, body } => {
@@ -1340,6 +1442,8 @@ impl Hooks for Feet {
                     } else if path == "RiftTubulator" {
                         st.parkour.tubulator =
                             ParkourCourse::from_json(&json, [0.0, 0.0, 0.0], 1.0, 1.5);
+                    } else if path == "RiftEffigies" {
+                        st.timecharm.effigies = parse_effigies_repo(&json);
                     } else if let Some(graph_name) = path.strip_prefix("island_graphs/")
                         && st.navigation.loaded_graph_name == Some(graph_name)
                     {
@@ -1410,6 +1514,7 @@ impl Hooks for Feet {
             enigma_draw,
             parkour_frames,
             vampire_draw,
+            timecharm_draw,
         ) = {
             let st = self.lock_state();
             let p5_en = st.config.module_enabled("kuudra_p5_timer", false) && st.p5_timer.in_lair();
@@ -1583,6 +1688,35 @@ impl Hooks for Feet {
                 None
             };
 
+            let timecharm_draw = if st.config.module_enabled("timecharm_guide", false)
+                && st.location.is_current_area(&[Island::Rift])
+            {
+                let marker_on = st.config.setting_bool("timecharm_guide", "marker", true);
+                let eff_on = st
+                    .config
+                    .setting_bool("timecharm_guide", "blood_effigies", true);
+                let step_marker = if marker_on
+                    && let Some((_, step)) = st.timecharm.current()
+                    && let Some(pos) = step.pos
+                {
+                    Some((step.title.to_owned(), pos))
+                } else {
+                    None
+                };
+                let effigies: Vec<(usize, [f64; 3])> = if eff_on {
+                    st.timecharm
+                        .standing
+                        .iter()
+                        .filter_map(|&i| st.timecharm.effigies.get(i).copied().map(|p| (i + 1, p)))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (step_marker.is_some() || !effigies.is_empty()).then_some((step_marker, effigies))
+            } else {
+                None
+            };
+
             (
                 peek,
                 thick,
@@ -1596,6 +1730,7 @@ impl Hooks for Feet {
                 enigma_draw,
                 None::<Vec<features::rift::mirrorverse_parkour::ParkourRenderFrame>>,
                 vampire_draw,
+                timecharm_draw,
             )
         };
 
@@ -1662,6 +1797,7 @@ impl Hooks for Feet {
             && enigma_draw.is_none()
             && parkour_draw.is_none()
             && vampire_draw.is_none()
+            && timecharm_draw.is_none()
         {
             return;
         }
@@ -1931,6 +2067,51 @@ impl Hooks for Feet {
                     m.label,
                     0xFFFF_5555,
                     1.2,
+                    WorldDepth::Tested,
+                );
+            }
+        }
+        if let Some((step_marker, effigies)) = timecharm_draw {
+            if let Some((title, pos)) = step_marker {
+                let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
+                let _ = render3d::draw_styled_box(
+                    event.draw,
+                    Aabb::from_block(bp),
+                    0x8855_FFFF,
+                    BoxStyle::FilledOutline,
+                    WorldDepth::Tested,
+                );
+                let _ = render3d::draw_beacon_beam(
+                    event.draw,
+                    bp,
+                    128,
+                    0x6655_FFFF,
+                    WorldDepth::Tested,
+                );
+                let _ = render3d::draw_world_text(
+                    event.draw,
+                    [pos[0] + 0.5, pos[1] + 2.0, pos[2] + 0.5],
+                    title,
+                    0xFF55_FFFF,
+                    1.3,
+                    WorldDepth::Tested,
+                );
+            }
+            for (num, pos) in effigies {
+                let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
+                let _ = render3d::draw_styled_box(
+                    event.draw,
+                    Aabb::from_block(bp),
+                    0xAAFF_5555,
+                    BoxStyle::FilledOutline,
+                    WorldDepth::Tested,
+                );
+                let _ = render3d::draw_world_text(
+                    event.draw,
+                    [pos[0] + 0.5, pos[1] + 2.0, pos[2] + 0.5],
+                    format!("Effigy #{num}"),
+                    0xFFFF_5555,
+                    1.3,
                     WorldDepth::Tested,
                 );
             }
@@ -2829,6 +3010,26 @@ impl Hooks for Feet {
                 )
             });
 
+        let timecharm_en = self
+            .lock_state()
+            .config
+            .module_enabled("timecharm_guide", false);
+        let timecharm_inv = if playing && timecharm_en && tick_num.is_multiple_of(20) {
+            host.local_player()
+                .and_then(|p| p.inventory(host))
+                .map(|inv| {
+                    let mut counts = std::collections::HashMap::new();
+                    for stack in &inv {
+                        if let Some(id) = skyblock_item_id(stack) {
+                            *counts.entry(id).or_insert(0) += stack.count();
+                        }
+                    }
+                    counts
+                })
+        } else {
+            None
+        };
+
         let files = host.config_files();
         let (
             should_close,
@@ -2844,6 +3045,41 @@ impl Hooks for Feet {
             st.etherwarp_hit = ether_result;
             if let Some(lines) = crux_update {
                 st.crux.lines = lines;
+            }
+            if timecharm_en {
+                let in_rift = st.location.is_current_area(&[Island::Rift]);
+                if in_rift {
+                    let RuntimeState {
+                        repo, http_queue, ..
+                    } = &mut *st;
+                    repo.ensure_loaded("RiftEffigies", files, http_queue, false);
+                    if st.timecharm.effigies.is_empty()
+                        && let Some(j) = st.repo.get("RiftEffigies").cloned()
+                    {
+                        st.timecharm.effigies = parse_effigies_repo(&j);
+                    }
+                    if let Some(line) = st
+                        .session
+                        .sidebar_lines
+                        .iter()
+                        .find(|l| l.contains("Effigies:"))
+                    {
+                        st.timecharm.standing = standing_effigies(line);
+                    }
+                }
+                if let Some(inv_counts) = timecharm_inv {
+                    st.timecharm.on_inventory_counts(inv_counts);
+                }
+                if st.config.setting_bool("timecharm_guide", "auto_path", true)
+                    && st.config.module_enabled("navigation", false)
+                    && st.navigation.target.is_none()
+                    && in_rift
+                    && let Some(pp) = p4_player_pos
+                    && let Some((_, step)) = st.timecharm.current()
+                    && let Some(target) = step.pos
+                {
+                    st.navigation.start_to(target, step.title.to_owned(), pp);
+                }
             }
             if let Some(bars) = mob_bar_scan {
                 st.mob_bars.bars = bars;
@@ -3437,6 +3673,20 @@ impl Hooks for Feet {
             }
         }
 
+        if st.config.module_enabled("timecharm_guide", false)
+            && st.location.is_current_area(&[Island::Rift])
+        {
+            let lines = st.timecharm.hud_lines();
+            hud::render_lines_hud(
+                event.draw,
+                &TIMECHARM_HUD,
+                &st.config,
+                &lines,
+                Some(0x7300_0000),
+                0xFF55_FFFF,
+            );
+        }
+
         if st.config.module_enabled("mob_health_bars", false) && !st.mob_bars.bars.is_empty() {
             let show_name = st.config.setting_bool("mob_health_bars", "show_name", true);
             let show_nums = st
@@ -3495,23 +3745,600 @@ impl Hooks for Feet {
         }
     }
 
+    fn item_tooltip(&self, host: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
+        let (sack_en, sack_tip, list_en, qual_on, dye_on, pet_on) = {
+            let st = self.lock_state();
+            let s_en = st.config.module_enabled("sack_value", false);
+            let l_en = st.config.module_enabled("item_list", false);
+            if !s_en && !l_en {
+                return;
+            }
+            (
+                s_en,
+                s_en && st.config.setting_bool("sack_value", "show_tooltip", true),
+                l_en,
+                l_en && st
+                    .config
+                    .setting_bool("item_list", "dungeon_quality", true),
+                l_en && st.config.setting_bool("item_list", "dye_hex", true),
+                l_en && st.config.setting_bool("item_list", "pet_prices", true),
+            )
+        };
+        if sack_en && sack_tip && host.screen_title().is_some_and(|t| is_sack_title(&t)) {
+            let lore = item_lore_plain(event.stack, host);
+            if let Some(amt) = lore.iter().find_map(|l| parse_stored_amount(l)) {
+                let id = skyblock_item_id(event.stack).unwrap_or_default();
+                let unit = instant_sell_price(&self.lock_state().prices, &id);
+                let line = SackValueState::format_tooltip(amt, unit);
+                event.lines.push((Text::literal(line), 0xFFFF_AA00));
+            }
+        }
+        if list_en {
+            if qual_on {
+                let q = skyblock_custom_data_int(event.stack, "baseStatBoostPercentage");
+                let tier = skyblock_custom_data_int(event.stack, "item_tier");
+                for (txt, col) in item_list::format_dungeon_quality(q, tier) {
+                    event.lines.push((Text::literal(txt), col));
+                }
+            }
+            if dye_on && let Some(rgb) = item_dyed_color(event.stack) {
+                event
+                    .lines
+                    .push((Text::literal(item_list::format_dye_hex(rgb)), 0xFF00_0000 | rgb));
+            }
+            if pet_on
+                && skyblock_item_id(event.stack).as_deref() == Some("PET")
+                && let Some(raw) = skyblock_custom_data_string(event.stack, "petInfo")
+                && let Some((ptype, ptier)) = item_list::parse_pet_info(&raw)
+            {
+                let line = format!("Pet: {ptier} {ptype}");
+                event.lines.push((Text::literal(line), 0xFF55_FFFF));
+            }
+        }
+    }
+
+    fn screen_exclusion_areas(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenExclusionAreasEvent<'_>,
+    ) {
+        if host.mod_screen().is_some() || host.screen_title().is_none() {
+            return;
+        }
+        let st = self.lock_state();
+        if st.config.module_enabled("magical_power", false)
+            && let Some(r) = st.magical_power.last_panel_rect
+        {
+            event.areas.push(r);
+        }
+        if st.config.module_enabled("item_list", false)
+            && let Some(r) = st.item_list.last_panel_rect
+        {
+            event.areas.push(r);
+        }
+        if st.config.module_enabled("timecharm_guide", false)
+            && let Some(r) = st.timecharm.last_panel_rect
+        {
+            event.areas.push(r);
+        }
+    }
+
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() != Some(MOD_ID) {
-            // Render Ultra Rare alert overlay on top of Superpairs container screen.
             let now_ms = host.millis();
-            let st = self.lock_state();
-            if st.config.module_enabled("ultra_rare_book_alert", false)
-                && st.ultra_rare.screen_open
-                && let Some((title, subtitle, color)) = st.ultra_rare.active_callout(now_ms)
-            {
-                hud::render_callout_hud(
-                    event.draw,
-                    &ULTRA_RARE_HUD,
-                    &st.config,
-                    title,
-                    subtitle,
-                    color,
+            let files = host.config_files();
+            let screen_size = event.draw.size();
+            let mouse = event.screen.mouse;
+            let title_opt = host.screen_title();
+
+            let (ur_en, croesus_en, sack_en, mp_en, list_en, tc_en) = {
+                let st = self.lock_state();
+                (
+                    st.config.module_enabled("ultra_rare_book_alert", false),
+                    st.config.module_enabled("croesus_profit", false),
+                    st.config.module_enabled("sack_value", false),
+                    st.config.module_enabled("magical_power", false),
+                    st.config.module_enabled("item_list", false),
+                    st.config.module_enabled("timecharm_guide", false),
+                )
+            };
+
+            if ur_en {
+                let st = self.lock_state();
+                if st.ultra_rare.screen_open
+                    && let Some((title, subtitle, color)) = st.ultra_rare.active_callout(now_ms)
+                {
+                    hud::render_callout_hud(
+                        event.draw,
+                        &ULTRA_RARE_HUD,
+                        &st.config,
+                        title,
+                        subtitle,
+                        color,
+                    );
+                }
+            }
+
+            let Some(title) = title_opt else {
+                let mut st = self.lock_state();
+                st.magical_power.last_panel_rect = None;
+                st.item_list.last_panel_rect = None;
+                st.timecharm.last_panel_rect = None;
+                return;
+            };
+
+            // #24 Croesus Profit overlay
+            if croesus_en {
+                let play_alert = {
+                    let mut st = self.lock_state();
+                    st.croesus.frame_counter = st.croesus.frame_counter.wrapping_add(1);
+                    let refresh = st.croesus.last_screen_title != title
+                        || st.croesus.frame_counter.is_multiple_of(15);
+                    let is_croesus = is_croesus_run_title(&title)
+                        || is_dungeon_chest_title(&title)
+                        || is_kuudra_chest_title(&title);
+                    if is_croesus && refresh {
+                        let key_cost = st.config.setting_bool("croesus_profit", "key_cost", true);
+                        let pet = KuudraPetRarity::from_choice(st.config.setting_choice(
+                            "croesus_profit",
+                            "pet_rarity",
+                            4,
+                            2,
+                        ));
+                        let leech = st
+                            .config
+                            .setting_number("croesus_profit", "lava_leech", 0.0, 10.0, 10.0)
+                            as u32;
+                        let bonus_pct = pet.percent() + leech;
+                        let alert_en =
+                            st.config
+                                .setting_bool("croesus_profit", "alert_enabled", true);
+                        let thresh = st.config.setting_number(
+                            "croesus_profit",
+                            "alert_threshold",
+                            1.0,
+                            500.0,
+                            20.0,
+                        );
+                        let mut chests = Vec::new();
+                        if let Some(menu) = host.screen_menu() {
+                            let count = menu.slot_count(host).unwrap_or(0);
+                            let kinds = menu.slot_kinds(host).unwrap_or_default();
+                            if is_dungeon_chest_title(&title) || is_kuudra_chest_title(&title) {
+                                let kuudra = is_kuudra_chest_title(&title);
+                                let mut items = Vec::new();
+                                let mut unknown = Vec::new();
+                                let mut open_slot = None;
+                                let mut coin_cost = 0_u64;
+                                let mut key_id = None;
+                                for idx in 0..count {
+                                    if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
+                                        continue;
+                                    }
+                                    let Some(Some(stack)) = menu.slot(host, idx) else {
+                                        continue;
+                                    };
+                                    let hover = item_hover_name_plain(&stack, host);
+                                    if hover.contains("Open Reward Chest") {
+                                        open_slot = Some(idx);
+                                        let lore = item_lore_plain(&stack, host);
+                                        coin_cost = parse_coin_cost(&lore);
+                                        key_id = if kuudra {
+                                            croesus_profit::detect_kuudra_key(&lore)
+                                                .map(|k| k.id().to_owned())
+                                        } else if lore.iter().any(|l| l.contains("Dungeon Chest Key"))
+                                        {
+                                            Some("DUNGEON_CHEST_KEY".to_owned())
+                                        } else {
+                                            None
+                                        };
+                                        continue;
+                                    }
+                                    let id = skyblock_item_id(&stack);
+                                    if let Some(sb_id) = id {
+                                        items.push(ChestReward {
+                                            id: sb_id,
+                                            amount: stack.count(),
+                                            name: hover,
+                                        });
+                                    } else {
+                                        let ench = skyblock_enchantments(&stack);
+                                        if let Some((ek, el)) = ench.first() {
+                                            items.push(ChestReward {
+                                                id: format!("ENCHANTMENT_{}_{el}", ek.to_ascii_uppercase()),
+                                                amount: stack.count(),
+                                                name: hover,
+                                            });
+                                        } else if !hover.is_empty()
+                                            && !hover.contains("Reroll")
+                                            && !hover.contains("Close")
+                                        {
+                                            unknown.push(hover);
+                                        }
+                                    }
+                                }
+                                if !items.is_empty() || !unknown.is_empty() {
+                                    chests.push(ChestPreview::compute(
+                                        title.clone(),
+                                        open_slot,
+                                        items,
+                                        unknown,
+                                        coin_cost,
+                                        key_id,
+                                        false,
+                                        kuudra,
+                                        &st.prices,
+                                        key_cost,
+                                        bonus_pct,
+                                    ));
+                                }
+                            } else {
+                                for idx in 0..count {
+                                    if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
+                                        continue;
+                                    }
+                                    let Some(Some(stack)) = menu.slot(host, idx) else {
+                                        continue;
+                                    };
+                                    let hover = item_hover_name_plain(&stack, host);
+                                    let lore = item_lore_plain(&stack, host);
+                                    if let Some(c) = parse_croesus_slot_lore(
+                                        idx,
+                                        &hover,
+                                        &lore,
+                                        &st.prices,
+                                        key_cost,
+                                        bonus_pct,
+                                    ) {
+                                        chests.push(c);
+                                    }
+                                }
+                            }
+                        }
+                        let prices_loaded =
+                            !st.prices.bazaar.is_empty() || !st.prices.lowest_bins.is_empty();
+                        let _ = KuudraKey::Basic;
+                        st.croesus.update(
+                            title.clone(),
+                            chests,
+                            prices_loaded,
+                            alert_en,
+                            thresh,
+                            now_ms,
+                        ) && st
+                            .config
+                            .setting_bool("croesus_profit", "alert_sound", true)
+                    } else {
+                        false
+                    }
+                };
+                let _ = play_alert;
+                let st = self.lock_state();
+                if st.config.setting_bool("croesus_profit", "highlight_best", true)
+                    && let Some((best_idx, profit)) = st.croesus.best_slot
+                    && let Some(menu) = host.screen_menu()
+                    && let Some(boxes) = menu.slot_boxes(host)
+                    && let Some(Some(rect)) = boxes.get(best_idx)
+                {
+                    let col = if profit >= 0.0 {
+                        0x883C_DC6E
+                    } else {
+                        0x77E6_4646
+                    };
+                    event.draw.fill(*rect, col);
+                }
+                if st.config.setting_bool("croesus_profit", "show_list", true)
+                    && !st.croesus.list_lines.is_empty()
+                {
+                    hud::render_lines_hud(
+                        event.draw,
+                        &CROESUS_LIST_HUD,
+                        &st.config,
+                        &st.croesus.list_lines,
+                        Some(0xC010_1216),
+                        0xFFFF_FFFF,
+                    );
+                }
+                if let Some((t, s, c)) = st.croesus.active_alert(now_ms) {
+                    hud::render_callout_hud(
+                        event.draw,
+                        &CROESUS_ALERT_HUD,
+                        &st.config,
+                        t,
+                        s,
+                        c,
+                    );
+                }
+            }
+
+            // #25 Sack Value overlay
+            if sack_en && is_sack_title(&title) {
+                let mut st = self.lock_state();
+                st.ensure_loaded(files);
+                st.sack_value.frame_counter = st.sack_value.frame_counter.wrapping_add(1);
+                if st.sack_value.active_title != title
+                    || st.sack_value.frame_counter.is_multiple_of(15)
+                {
+                    let mut entries = Vec::new();
+                    if let Some(menu) = host.screen_menu() {
+                        let count = menu.slot_count(host).unwrap_or(0);
+                        let kinds = menu.slot_kinds(host).unwrap_or_default();
+                        for idx in 0..count {
+                            if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
+                                continue;
+                            }
+                            let Some(Some(stack)) = menu.slot(host, idx) else {
+                                continue;
+                            };
+                            let lore = item_lore_plain(&stack, host);
+                            let Some(amount) = lore.iter().find_map(|l| parse_stored_amount(l))
+                            else {
+                                continue;
+                            };
+                            if amount == 0 {
+                                continue;
+                            }
+                            let name = item_hover_name_plain(&stack, host);
+                            let id = skyblock_item_id(&stack).unwrap_or_else(|| {
+                                name.to_ascii_uppercase()
+                                    .replace('\'', "")
+                                    .replace(' ', "_")
+                            });
+                            let unit_price = instant_sell_price(&st.prices, &id);
+                            entries.push(SackEntry {
+                                name,
+                                id,
+                                amount,
+                                unit_price,
+                            });
+                        }
+                    }
+                    st.sack_value.update_active(title.clone(), entries);
+                    st.sack_value.save_if_dirty(files);
+                }
+                let show_all = st.config.setting_bool("sack_value", "show_all", true);
+                let lines = st.sack_value.hud_lines(show_all, &st.prices);
+                if !lines.is_empty() {
+                    hud::render_lines_hud(
+                        event.draw,
+                        &SACK_VALUE_HUD,
+                        &st.config,
+                        &lines,
+                        Some(0xC010_1216),
+                        0xFFFF_FFFF,
+                    );
+                }
+            }
+
+            // #26 Magical Power left side panel
+            if mp_en && let Some((page, _)) = parse_accessory_bag_title(&title) {
+                let mut st = self.lock_state();
+                st.ensure_loaded(files);
+                let show_recomb = st
+                    .config
+                    .setting_bool("magical_power", "show_recomb", true);
+                let show_unbuy = st
+                    .config
+                    .setting_bool("magical_power", "show_unbuyable", true);
+                let mut found = Vec::new();
+                if let Some(menu) = host.screen_menu() {
+                    let count = menu.slot_count(host).unwrap_or(0);
+                    let kinds = menu.slot_kinds(host).unwrap_or_default();
+                    for idx in 0..count {
+                        if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
+                            continue;
+                        }
+                        let Some(Some(stack)) = menu.slot(host, idx) else {
+                            continue;
+                        };
+                        if let Some(id) = skyblock_item_id(&stack)
+                            && let Some(info) = st.prices.accessories.get(&id)
+                        {
+                            let recombed = skyblock_custom_data_int(&stack, "rarity_upgrades")
+                                .unwrap_or(0)
+                                > 0;
+                            let tier = if recombed && info.can_recomb {
+                                magical_power::next_tier(&info.tier)
+                                    .unwrap_or(&info.tier)
+                                    .to_owned()
+                            } else {
+                                info.tier.clone()
+                            };
+                            found.push(OwnedAccessory { id, tier, recombed });
+                        }
+                    }
+                }
+                let RuntimeState {
+                    magical_power,
+                    prices,
+                    ..
+                } = &mut *st;
+                magical_power.update_page(page, found, prices, show_recomb, show_unbuy);
+                magical_power.save_if_dirty(files);
+
+                let pw = (screen_size[0] * 0.28).clamp(130.0, 210.0);
+                let ph = (screen_size[1] - 12.0).max(60.0);
+                let px = 4.0;
+                let py = 6.0;
+                st.magical_power.last_panel_rect = Some([px, py, pw, ph]);
+                event.draw.fill([px, py, pw, ph], 0xCC10_1216);
+                event.draw.text(
+                    &format!("Magical Power · {} MP", st.magical_power.total_mp),
+                    [px + 4.0, py + 4.0],
+                    0xFFFF_77FF,
+                    true,
                 );
+                let max_rows = ((ph - 22.0) / 10.0).floor().max(1.0) as usize;
+                let rows = &st.magical_power.buyable;
+                let start = st.magical_power.scroll.min(rows.len().saturating_sub(1));
+                for (i, row) in rows.iter().skip(start).take(max_rows).enumerate() {
+                    let (left, right) = MagicalPowerState::format_row(row);
+                    let ry = py + 16.0 + i as f32 * 10.0;
+                    event.draw.text_scaled(&left, [px + 4.0, ry], 0xFF55_FF55, true, 0.8);
+                    let rw = event.draw.text_width(&right) * 0.8;
+                    event
+                        .draw
+                        .text_scaled(&right, [px + pw - rw - 4.0, ry], 0xFFFF_AA00, true, 0.8);
+                }
+            } else {
+                self.lock_state().magical_power.last_panel_rect = None;
+            }
+
+            // #27 Item List right side panel + inventory slot dimming
+            if list_en {
+                let show_in_chests = self
+                    .lock_state()
+                    .config
+                    .setting_bool("item_list", "show_in_chests", true);
+                let is_inv = title.eq_ignore_ascii_case("Crafting")
+                    || title.eq_ignore_ascii_case("Inventory");
+                if is_inv || show_in_chests {
+                    let mut st = self.lock_state();
+                    let RuntimeState {
+                        item_list, prices, ..
+                    } = &mut *st;
+                    item_list.ensure_catalog(prices);
+                    let pw = (screen_size[0] * 0.25).clamp(115.0, 180.0);
+                    let ph = (screen_size[1] - 12.0).max(80.0);
+                    let px = (screen_size[0] - pw - 4.0).max(0.0);
+                    let py = 6.0;
+                    let search_rect = [px + 4.0, py + 14.0, pw - 8.0, 14.0];
+                    st.item_list.last_panel_rect = Some([px, py, pw, ph]);
+                    st.item_list.last_search_rect = Some(search_rect);
+
+                    event.draw.fill([px, py, pw, ph], 0xCC10_1216);
+                    event
+                        .draw
+                        .text("Item List", [px + 4.0, py + 4.0], 0xFFAA_BBFF, true);
+                    let s_bg = if st.item_list.search_focused {
+                        0xFF28_2C40
+                    } else {
+                        0xFF1A_1C28
+                    };
+                    event.draw.fill(search_rect, s_bg);
+                    let s_txt = if st.item_list.query.is_empty() {
+                        "Search / calc..."
+                    } else {
+                        st.item_list.query.as_str()
+                    };
+                    event.draw.text_scaled(
+                        s_txt,
+                        [search_rect[0] + 3.0, search_rect[1] + 3.0],
+                        if st.item_list.query.is_empty() {
+                            0xFF88_8899
+                        } else {
+                            0xFFFF_FFFF
+                        },
+                        true,
+                        0.85,
+                    );
+
+                    let mut list_y = py + 32.0;
+                    if let Some(calc) = st.item_list.calc_preview() {
+                        event
+                            .draw
+                            .text_scaled(&calc, [px + 4.0, list_y], 0xFF55_FF55, true, 0.9);
+                        list_y += 11.0;
+                    }
+                    let max_rows = ((py + ph - list_y - 4.0) / 10.0).floor().max(1.0) as usize;
+                    let filtered = st.item_list.filtered();
+                    let start = (st.item_list.page * max_rows).min(filtered.len());
+                    for (i, entry) in filtered.iter().skip(start).take(max_rows).enumerate() {
+                        let (name, price_txt) = ItemListState::format_entry_line(entry);
+                        let ry = list_y + i as f32 * 10.0;
+                        event.draw.text_scaled(
+                            &name,
+                            [px + 4.0, ry],
+                            0xFFEE_EEFF,
+                            true,
+                            0.78,
+                        );
+                        let pw_t = event.draw.text_width(&price_txt) * 0.78;
+                        event.draw.text_scaled(
+                            &price_txt,
+                            [px + pw - pw_t - 4.0, ry],
+                            0xFFFF_AA00,
+                            true,
+                            0.78,
+                        );
+                    }
+
+                    // Dim non-matching inventory slots when searching.
+                    if st.config.setting_bool("item_list", "search_inventory", true)
+                        && !st.item_list.query.trim().is_empty()
+                        && let Some(menu) = host.screen_menu()
+                        && let Some(boxes) = menu.slot_boxes(host)
+                    {
+                        for (idx, box_opt) in boxes.iter().enumerate() {
+                            let Some(rect) = box_opt else { continue };
+                            let Some(Some(stack)) = menu.slot(host, idx) else {
+                                continue;
+                            };
+                            let h = item_hover_name_plain(&stack, host);
+                            let id = skyblock_item_id(&stack).unwrap_or_default();
+                            if !item_list::matches_search(&h, &id, &st.item_list.query) {
+                                event.draw.fill(*rect, 0xAA00_0000);
+                            }
+                        }
+                    }
+                } else {
+                    self.lock_state().item_list.last_panel_rect = None;
+                }
+            } else {
+                self.lock_state().item_list.last_panel_rect = None;
+            }
+
+            // #29 Timecharm Guide side checklist panel on Inventory or Rift Guide
+            if tc_en
+                && (title.eq_ignore_ascii_case("Crafting")
+                    || title.eq_ignore_ascii_case("Inventory")
+                    || title.contains("Rift Guide"))
+            {
+                let mut st = self.lock_state();
+                if st.config.setting_bool("timecharm_guide", "side_panel", true) {
+                    let rows = st.timecharm.checklist_rows();
+                    if !rows.is_empty() {
+                        let pw = (screen_size[0] * 0.28).clamp(130.0, 210.0);
+                        let ph = (rows.len() as f32 * 11.0 + 22.0).min(screen_size[1] - 12.0);
+                        let px = 4.0;
+                        let py = 6.0;
+                        st.timecharm.last_panel_rect = Some([px, py, pw, ph]);
+                        event.draw.fill([px, py, pw, ph], 0xCC10_1216);
+                        event.draw.text(
+                            &format!("Timecharms {}/8", st.timecharm.secured_count()),
+                            [px + 4.0, py + 4.0],
+                            0xFF55_FFFF,
+                            true,
+                        );
+                        let max_rows = ((ph - 20.0) / 11.0).floor().max(1.0) as usize;
+                        for (i, (_, label, is_done, _)) in rows
+                            .iter()
+                            .skip(st.timecharm.scroll)
+                            .take(max_rows)
+                            .enumerate()
+                        {
+                            let ry = py + 16.0 + i as f32 * 11.0;
+                            if hud::point_in_rect(mouse, [px, ry, pw, 11.0]) {
+                                event.draw.fill([px + 2.0, ry, pw - 4.0, 10.0], 0x30FF_FFFF);
+                            }
+                            let prefix = if *is_done { "✓ " } else { "○ " };
+                            let col = if *is_done { 0xFF55_FF55 } else { 0xFFFF_EE88 };
+                            event.draw.text_scaled(
+                                &format!("{prefix}{label}"),
+                                [px + 4.0, ry + 1.0],
+                                col,
+                                true,
+                                0.78,
+                            );
+                        }
+                    } else {
+                        st.timecharm.last_panel_rect = None;
+                    }
+                } else {
+                    st.timecharm.last_panel_rect = None;
+                }
+            } else {
+                self.lock_state().timecharm.last_panel_rect = None;
             }
             return;
         }
@@ -3531,6 +4358,101 @@ impl Hooks for Feet {
                 }
                 hud::render_hud_editor(event.draw, &st.config, &st.hud_editor, event.screen.mouse);
             }
+            ActiveScreen::DyePreview => {
+                let screen = event.draw.size();
+                let layout = DyePreviewState::panel_layout(screen);
+                let now_ms = host.millis();
+                event.draw.fill([0.0, 0.0, screen[0], screen[1]], 0x7700_0000);
+                event.draw.fill(layout.panel, 0xEE14_1622);
+                event.draw.text(
+                    "Dye Preview",
+                    [layout.panel[0] + 12.0, layout.panel[1] + 10.0],
+                    0xFFFF_FFFF,
+                    true,
+                );
+                event.draw.fill(layout.search_box, 0xFF22_2536);
+                let q_txt = if st.dye_preview.search.is_empty() {
+                    "Search dyes..."
+                } else {
+                    st.dye_preview.search.as_str()
+                };
+                event.draw.text(
+                    q_txt,
+                    [layout.search_box[0] + 4.0, layout.search_box[1] + 5.0],
+                    0xFFDD_DDEE,
+                    true,
+                );
+                event.draw.fill(layout.clear_btn, 0xFF3A_3D52);
+                event.draw.text(
+                    "Clear",
+                    [layout.clear_btn[0] + 10.0, layout.clear_btn[1] + 5.0],
+                    0xFFFF_FFFF,
+                    true,
+                );
+                event.draw.fill(layout.close_btn, 0xFF7A_2E3B);
+                event.draw.text(
+                    "X",
+                    [layout.close_btn[0] + 7.0, layout.close_btn[1] + 5.0],
+                    0xFFFF_FFFF,
+                    true,
+                );
+                let slot_names = ["Helmet", "Chestplate", "Leggings", "Boots"];
+                let eq_slots = [
+                    EquipmentSlot::Head,
+                    EquipmentSlot::Chest,
+                    EquipmentSlot::Legs,
+                    EquipmentSlot::Feet,
+                ];
+                for (i, sname) in slot_names.iter().enumerate() {
+                    let tab = DyePreviewState::slot_tab_rect(&layout, i);
+                    let active = st.dye_preview.selected_slot == i;
+                    event
+                        .draw
+                        .fill(tab, if active { 0xFF6D_28D9 } else { 0xFF24_2738 });
+                    if let Some(stack) = host.local_equipment(eq_slots[i]) {
+                        let _ = event.draw.item_stack(&stack, [tab[0] + 3.0, tab[1] + 3.0], 16.0);
+                    }
+                    event.draw.text_scaled(
+                        sname,
+                        [tab[0] + 22.0, tab[1] + 7.0],
+                        0xFFFF_FFFF,
+                        true,
+                        0.85,
+                    );
+                }
+                let cols = ((layout.grid[2] / 88.0).floor() as usize).max(1);
+                let col_w = layout.grid[2] / cols as f32;
+                let row_h = 24.0;
+                let max_rows = ((layout.grid[3] / row_h).floor() as usize).max(1);
+                let dyes = st.dye_preview.filtered_dyes();
+                let picked = st.dye_preview.preview_picks[st.dye_preview.selected_slot].as_deref();
+                for (idx, dye) in dyes
+                    .iter()
+                    .skip(st.dye_preview.scroll * cols)
+                    .take(max_rows * cols)
+                    .enumerate()
+                {
+                    let r = idx / cols;
+                    let c = idx % cols;
+                    let x = layout.grid[0] + c as f32 * col_w;
+                    let y = layout.grid[1] + r as f32 * row_h;
+                    let is_sel = picked == Some(dye.id.as_str());
+                    event.draw.fill(
+                        [x + 1.0, y + 1.0, col_w - 3.0, row_h - 3.0],
+                        if is_sel { 0xFF4C_1D95 } else { 0xFF1F_2232 },
+                    );
+                    event
+                        .draw
+                        .fill([x + 4.0, y + 4.0, 14.0, 14.0], dye.color_at(now_ms));
+                    event.draw.text_scaled(
+                        &dye.name,
+                        [x + 21.0, y + 7.0],
+                        0xFFFF_FFFF,
+                        true,
+                        0.72,
+                    );
+                }
+            }
             ActiveScreen::None => {}
         }
     }
@@ -3541,6 +4463,38 @@ impl Hooks for Feet {
         event: &mut ScreenMouseButtonPressedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
+            let mut st = self.lock_state();
+            if st.config.module_enabled("item_list", false)
+                && let Some(sr) = st.item_list.last_search_rect
+            {
+                let inside = hud::point_in_rect(event.screen.mouse, sr);
+                st.item_list.search_focused = inside;
+                if inside {
+                    return Flow::Cancel;
+                }
+            }
+            if st.config.module_enabled("timecharm_guide", false)
+                && let Some(pr) = st.timecharm.last_panel_rect
+                && hud::point_in_rect(event.screen.mouse, pr)
+            {
+                let row_idx = ((event.screen.mouse[1] - (pr[1] + 16.0)) / 11.0).floor() as isize;
+                if row_idx >= 0 {
+                    let rows = st.timecharm.checklist_rows();
+                    if let Some((step_id, label, _, pos_opt)) =
+                        rows.get(st.timecharm.scroll + row_idx as usize)
+                    {
+                        if event.button == 1
+                            && let Some(pos) = *pos_opt
+                            && let Some(pp) = st.last_player_pos
+                        {
+                            st.navigation.start_to(pos, label.clone(), pp);
+                        } else if event.button == 0 {
+                            st.timecharm.toggle_step(step_id);
+                        }
+                    }
+                }
+                return Flow::Cancel;
+            }
             return Flow::Continue;
         }
         let files = host.config_files();
@@ -3592,6 +4546,41 @@ impl Hooks for Feet {
                         st.flush_if_dirty(files);
                     }
                     EditorAction::None => {}
+                }
+                Flow::Cancel
+            }
+            ActiveScreen::DyePreview => {
+                match st.dye_preview.on_mouse_down(screen, mouse, event.button) {
+                    DyeUiAction::Close => st.pending_close = true,
+                    DyeUiAction::Picked => {
+                        if st.config.setting_choice("dye_preview", "mode", 2, 0) == 1 {
+                            let eq = [
+                                EquipmentSlot::Head,
+                                EquipmentSlot::Chest,
+                                EquipmentSlot::Legs,
+                                EquipmentSlot::Feet,
+                            ];
+                            let slot = st.dye_preview.selected_slot;
+                            if let Some(stack) = host.local_equipment(eq[slot]) {
+                                let key = skyblock_custom_data_string(&stack, "uuid")
+                                    .or_else(|| skyblock_item_id(&stack).map(|id| format!("id:{id}")));
+                                if let Some(k) = key {
+                                    let picked = st.dye_preview.preview_picks[slot].clone();
+                                    match picked {
+                                        Some(d) => {
+                                            st.dye_preview.saved.insert(k, d);
+                                        }
+                                        None => {
+                                            st.dye_preview.saved.remove(&k);
+                                        }
+                                    }
+                                    st.dye_preview.dirty = true;
+                                    st.dye_preview.save_if_dirty(files);
+                                }
+                            }
+                        }
+                    }
+                    DyeUiAction::None => {}
                 }
                 Flow::Cancel
             }
@@ -3647,6 +4636,7 @@ impl Hooks for Feet {
                 }
                 Flow::Cancel
             }
+            ActiveScreen::DyePreview => Flow::Cancel,
             ActiveScreen::None => Flow::Continue,
         }
     }
@@ -3657,12 +4647,54 @@ impl Hooks for Feet {
         event: &mut ScreenMouseScrolledPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
+            let mut st = self.lock_state();
+            if st.config.module_enabled("magical_power", false)
+                && let Some(pr) = st.magical_power.last_panel_rect
+                && hud::point_in_rect(event.screen.mouse, pr)
+            {
+                if event.scroll[1] < 0.0 {
+                    st.magical_power.scroll = st.magical_power.scroll.saturating_add(3);
+                } else {
+                    st.magical_power.scroll = st.magical_power.scroll.saturating_sub(3);
+                }
+                return Flow::Cancel;
+            }
+            if st.config.module_enabled("item_list", false)
+                && let Some(pr) = st.item_list.last_panel_rect
+                && hud::point_in_rect(event.screen.mouse, pr)
+            {
+                if event.scroll[1] < 0.0 {
+                    st.item_list.page = st.item_list.page.saturating_add(1);
+                } else {
+                    st.item_list.page = st.item_list.page.saturating_sub(1);
+                }
+                return Flow::Cancel;
+            }
+            if st.config.module_enabled("timecharm_guide", false)
+                && let Some(pr) = st.timecharm.last_panel_rect
+                && hud::point_in_rect(event.screen.mouse, pr)
+            {
+                if event.scroll[1] < 0.0 {
+                    st.timecharm.scroll = st.timecharm.scroll.saturating_add(1);
+                } else {
+                    st.timecharm.scroll = st.timecharm.scroll.saturating_sub(1);
+                }
+                return Flow::Cancel;
+            }
             return Flow::Continue;
         }
         let mut st = self.lock_state();
         if st.active_screen == ActiveScreen::ClickGui {
             let screen = st.screen_size_or_rect(event.screen.rect);
             ui::on_scroll(screen, event.scroll[1], &mut st.click_gui);
+            return Flow::Cancel;
+        }
+        if st.active_screen == ActiveScreen::DyePreview {
+            if event.scroll[1] < 0.0 {
+                st.dye_preview.scroll = st.dye_preview.scroll.saturating_add(1);
+            } else {
+                st.dye_preview.scroll = st.dye_preview.scroll.saturating_sub(1);
+            }
             return Flow::Cancel;
         }
         Flow::Continue
@@ -3674,10 +4706,30 @@ impl Hooks for Feet {
         event: &mut ScreenKeyPressedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
+            let mut st = self.lock_state();
+            if st.config.module_enabled("item_list", false) && st.item_list.search_focused {
+                if event.key == "key.keyboard.backspace" {
+                    st.item_list.query.pop();
+                    st.item_list.page = 0;
+                    return Flow::Cancel;
+                }
+                if event.key == "key.keyboard.escape" {
+                    st.item_list.search_focused = false;
+                    return Flow::Cancel;
+                }
+            }
             return Flow::Continue;
         }
         let mut st = self.lock_state();
         if st.active_screen == ActiveScreen::ClickGui && ui::on_key(event.key, &mut st.click_gui) {
+            return Flow::Cancel;
+        }
+        if st.active_screen == ActiveScreen::DyePreview
+            && st.dye_preview.search_focused
+            && event.key == "key.keyboard.backspace"
+        {
+            st.dye_preview.search.pop();
+            st.dye_preview.scroll = 0;
             return Flow::Cancel;
         }
         // Let Escape fall through so Horizon closes the mod screen natively.
@@ -3693,10 +4745,29 @@ impl Hooks for Feet {
         event: &mut ScreenCharTypedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
+            let mut st = self.lock_state();
+            if st.config.module_enabled("item_list", false)
+                && st.item_list.search_focused
+                && !event.c.is_control()
+                && st.item_list.query.len() < 48
+            {
+                st.item_list.query.push(event.c);
+                st.item_list.page = 0;
+                return Flow::Cancel;
+            }
             return Flow::Continue;
         }
         let mut st = self.lock_state();
         if st.active_screen == ActiveScreen::ClickGui && ui::on_char(event.c, &mut st.click_gui) {
+            return Flow::Cancel;
+        }
+        if st.active_screen == ActiveScreen::DyePreview
+            && st.dye_preview.search_focused
+            && !event.c.is_control()
+            && st.dye_preview.search.len() < 48
+        {
+            st.dye_preview.search.push(event.c);
+            st.dye_preview.scroll = 0;
             return Flow::Cancel;
         }
         Flow::Continue
@@ -3704,6 +4775,15 @@ impl Hooks for Feet {
 
     fn screen_closing(&self, host: &dyn ClientHost, _event: &mut ScreenClosingEvent<'_>) {
         if host.mod_screen() != Some(MOD_ID) {
+            let files = host.config_files();
+            let mut st = self.lock_state();
+            st.croesus.on_screen_closed();
+            st.sack_value.on_screen_closed();
+            st.magical_power.last_panel_rect = None;
+            st.item_list.last_panel_rect = None;
+            st.item_list.search_focused = false;
+            st.timecharm.last_panel_rect = None;
+            st.flush_if_dirty(files);
             return;
         }
         let files = host.config_files();
@@ -3711,6 +4791,7 @@ impl Hooks for Feet {
         st.active_screen = ActiveScreen::None;
         st.pending_close = false;
         st.click_gui.search_focused = false;
+        st.dye_preview.search_focused = false;
         ui::on_mouse_up(&mut st.click_gui);
         hud::editor_mouse_up(&mut st.hud_editor);
         st.flush_if_dirty(files);

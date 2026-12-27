@@ -90,6 +90,79 @@ pub fn skyblock_custom_data_bool(stack: &ItemStack, key: &str) -> bool {
     skyblock_custom_data_int(stack, key).is_some_and(|v| v != 0)
 }
 
+/// Read a string attribute from `custom_data` (e.g. `uuid`, `petInfo`).
+pub fn skyblock_custom_data_string(stack: &ItemStack, key: &str) -> Option<String> {
+    let nbt = stack.components()?.as_nbt();
+    let custom_data = nbt
+        .iter()
+        .find(|(k, _)| {
+            let ks = k.to_string_lossy();
+            ks == "minecraft:custom_data" || ks == "custom_data"
+        })
+        .map(|(_, v)| v)?;
+    let Tag::Compound(map) = custom_data else {
+        return None;
+    };
+    map.iter()
+        .find(|(k, _)| k.to_string_lossy() == key)
+        .and_then(|(_, v)| match v {
+            Tag::String(s) => Some(s.to_string_lossy()),
+            _ => None,
+        })
+        .filter(|s| !s.is_empty())
+}
+
+/// Read Hypixel `custom_data.enchantments` compound entries (used for Enchanted Books).
+pub fn skyblock_enchantments(stack: &ItemStack) -> Vec<(String, i32)> {
+    let Some(nbt) = stack.components().map(|c| c.as_nbt()) else {
+        return Vec::new();
+    };
+    let Some((_, Tag::Compound(custom))) = nbt.iter().find(|(k, _)| {
+        let ks = k.to_string_lossy();
+        ks == "minecraft:custom_data" || ks == "custom_data"
+    }) else {
+        return Vec::new();
+    };
+    let Some((_, Tag::Compound(ench))) = custom
+        .iter()
+        .find(|(k, _)| k.to_string_lossy() == "enchantments")
+    else {
+        return Vec::new();
+    };
+    ench.iter()
+        .filter_map(|(k, v)| {
+            let lvl = match v {
+                Tag::Byte(b) => i32::from(*b),
+                Tag::Short(s) => i32::from(*s),
+                Tag::Int(i) => *i,
+                Tag::Long(l) => i32::try_from(*l).ok()?,
+                _ => return None,
+            };
+            Some((k.to_string_lossy(), lvl))
+        })
+        .collect()
+}
+
+/// Read `minecraft:dyed_color` RGB value (`0xRRGGBB`) from item components.
+pub fn item_dyed_color(stack: &ItemStack) -> Option<u32> {
+    let nbt = stack.components()?.as_nbt();
+    let (_, val) = nbt.iter().find(|(k, _)| {
+        let ks = k.to_string_lossy();
+        ks == "minecraft:dyed_color" || ks == "dyed_color"
+    })?;
+    match val {
+        Tag::Int(i) => Some((*i as u32) & 0x00FF_FFFF),
+        Tag::Compound(map) => map
+            .iter()
+            .find(|(k, _)| k.to_string_lossy() == "rgb")
+            .and_then(|(_, v)| match v {
+                Tag::Int(i) => Some((*i as u32) & 0x00FF_FFFF),
+                _ => None,
+            }),
+        _ => None,
+    }
+}
+
 /// Return the Etherwarp teleport range for a held SkyBlock item, if Etherwarp-capable.
 pub fn etherwarp_range(stack: &ItemStack) -> Option<f64> {
     let id = skyblock_item_id(stack)?;

@@ -1,8 +1,13 @@
 pub mod clock;
 pub mod corpse_pathfinder;
 pub mod corpse_profit;
+pub mod croesus_profit;
+pub mod dye_preview;
+pub mod item_list;
+pub mod magical_power;
 pub mod navigation;
 pub mod party_commands;
 pub mod ragnarock;
+pub mod sack_value;
 pub mod send_coords;
 pub mod ultra_rare_book_alert;

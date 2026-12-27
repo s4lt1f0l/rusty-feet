@@ -1,7 +1,7 @@
 # Feet-Horizon — Project Memory
 
-- **Current Version:** `0.1.0` (Phase 1A **done**; Phases 1B, 2, 3, 4 **coded, tests + portable build pass**, **not yet native-built/tested in game**)
-- **Porting Plan:** [PORT_PLAN.md](PORT_PLAN.md) · **Port Ledger:** [PORT.md](PORT.md) (all 31 modules tracked; **1 done, 22 coded, 8 planned**)
+- **Current Version:** `0.1.0` (Phase 1A **done**; Phases 1B, 2, 3, 4, 5 **coded, tests + portable build pass**, **not yet native-built/tested in game**)
+- **Porting Plan:** [PORT_PLAN.md](PORT_PLAN.md) · **Port Ledger:** [PORT.md](PORT.md) (all 31 modules tracked; **1 done, 28 coded, 2 planned**)
 - **Strategy:** **Option A — 100% Portable** (`horizon-mod-api` only, zero `[[native.mixin]]` unless approved; Phases 1 → 6 in order; 1 commit + push per phase to `origin main`).
 - **Pinned Horizon Build:** `nightly-2026-12-25-0342a42` (MC `26.4.1`, commit `0342a42bd8279d6d5ba4b06ef6f3271b797f5667`, mixins `4b21053b491513f3991272cca1898e39889de06c`)
 - **Upstream Fabric Repo:** `C:\Users\Admin\Documents\Projects\Feet` (`0.41.0`, untouched)
@@ -17,18 +17,23 @@
   - `armor_stacks.rs` (`#9 ArmorStacks`), `p5_timer.rs` (`#10 KuudraP5Timer`), `reminders.rs` (`#11 KuudraReminders`), `hit_indicator.rs` (`#12 KuudraHitIndicator`).
   - 10 Kuudra HUD specs registered in `src/core/hud.rs`; 4 modules registered under `Category::Kuudra` in `src/core/ui.rs` (all default off).
   - Wired `client_block_changed`, `client_packet_send`, `play_sound` (lock-free arrow hit + ferocity pos), `submit_custom_geometry` (depth-tested `WorldDepth::Tested` P5 Peek Tracer, Build Pile box/beam, 2nd Supply line/box).
-- **Phase 4 (`coded`, Batch 3 — 3D World, Pathfinding, Dungeons & Rift: #13–#23):**
+- **Phase 4 (`coded`, commit `7857914` — Batch 3: 3D World, Pathfinding, Dungeons & Rift: #13–#23):**
   - Shared SkyHanni-REPO loader (`src/core/repo.rs`) with `ConfigFiles` disk cache at `feet/repo/<sanitized>.json` and `HttpPurpose::SkyHanniRepo`.
   - Embedded `src/features/dungeon/rooms.json` (moved under `src/` so `cargo horizon-mod check --uses` validates cleanly).
   - Extended `src/core/item.rs` (`skyblock_custom_data_int/bool`, `etherwarp_range`), `src/core/commands.rs` (`/fnav` / `/feetnav`, `/feet routes reload`, `/feet enigma mark|reset`), `src/core/hud.rs` (6 new HUDs), `src/core/ui.rs` (23 modules total, all new ones default off).
   - Implemented `#13 EtherwarpAim`, `#14 Navigation`, `#15 CorpsePathfinder`, `#16 RouteGuide`, `#17 CruxTalisman`, `#18 DanceRoomHelper`, `#19 EnigmaSouls`, `#20 MirrorverseParkour`, `#21 VampireSlayer`, `#22 ArmorHud`, `#23 MobHealthBars`.
   - All Phase 4 3D world renders use `WorldDepth::Tested`.
+- **Phase 5 (`coded`, Batch 4 — Container Overlays, Tooltips & Custom Screens: #24–#29):**
+  - Embedded `src/features/skyblock/accessories.json` (under `src/`).
+  - Extended `src/core/http.rs` (`HttpPurpose::DyeList`), `src/core/item.rs` (`skyblock_custom_data_string`, `skyblock_enchantments`, `item_dyed_color`), `src/core/prices.rs` (`price_cached`, `exists`), `src/core/commands.rs` (`/feet dye`, `/feet timecharm [reset]`), `src/core/hud.rs` (4 new HUDs), `src/core/ui.rs` (`ActiveScreen::DyePreview`, 29 modules total).
+  - Implemented `#24 CroesusProfit`, `#25 SackValue`, `#26 MagicalPower`, `#27 ItemList` (clean native Rust calculator/panel/tooltips), `#28 DyePreview`, `#29 TimecharmGuide` (all 8 charms, Barry answers, Blood Effigies `WorldDepth::Tested`).
+  - Wired `item_tooltip`, `screen_exclusion_areas`, container overlays & inputs in `screen_*`.
 
-## Verification Results (Phase 4)
+## Verification Results (Phase 5)
 
-- `cargo test`: **83/83 passed**
+- `cargo test`: **94/94 passed**
 - `cargo clippy --all-targets -- -D warnings`: **0 warnings, 0 errors**
-- `cargo horizon-mod check --uses`: **passed** (**762 API items, 27 hooks**, **`Nightly compatibility: portable`**)
+- `cargo horizon-mod check --uses`: **passed** (**795 API items, 29 hooks**, **`Nightly compatibility: portable`**)
 - `cargo horizon-mod build`: **passed** (`target/horizon-mod/feet.hmod`, **`Nightly compatibility: portable`**)
 - `horizon-launcher native-build`: **not run** (awaiting explicit user approval per `AGENTS.md`).
 

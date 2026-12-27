@@ -16,6 +16,9 @@ pub enum FeetCommand {
     PcmdBlacklistRemove(String),
     CorpseResetSession,
     CorpseResetAllTime,
+    OpenDyePreview,
+    TimecharmStatus,
+    TimecharmReset,
     RoutesReload,
     EnigmaMark,
     EnigmaReset,
@@ -60,6 +63,14 @@ pub fn parse_command_line(line: &str) -> Option<FeetCommand> {
         },
         "pcmd" => parse_pcmd(&args[1..]),
         "corpse" => parse_corpse(&args[1..]),
+        "dye" => Some(FeetCommand::OpenDyePreview),
+        "timecharm" => {
+            if args.get(1).is_some_and(|s| s.eq_ignore_ascii_case("reset")) {
+                Some(FeetCommand::TimecharmReset)
+            } else {
+                Some(FeetCommand::TimecharmStatus)
+            }
+        }
         "routes" => {
             if args.get(1).is_some_and(|s| s.eq_ignore_ascii_case("reload")) {
                 Some(FeetCommand::RoutesReload)

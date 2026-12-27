@@ -16,6 +16,7 @@ pub enum ActiveScreen {
     None,
     ClickGui,
     HudEditor,
+    DyePreview,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -816,6 +817,158 @@ pub const MOB_HEALTH_BARS_SETTINGS: &[FeetSettingSpec] = &[
     },
 ];
 
+pub const CROESUS_PROFIT_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "show_list",
+        label: "Show Profit List",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "highlight_best",
+        label: "Highlight Best Chest",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "key_cost",
+        label: "Count Key Cost",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "pet_rarity",
+        label: "Kuudra Pet Rarity",
+        kind: SettingKind::Choice {
+            options: &["None", "Rare", "Epic", "Legendary"],
+            default: 2,
+        },
+    },
+    FeetSettingSpec {
+        key: "lava_leech",
+        label: "Lava Leech Level",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 10.0,
+            step: 1.0,
+            default: 10.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "alert_enabled",
+        label: "Big Profit Alert",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "alert_threshold",
+        label: "Alert Threshold (M)",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 500.0,
+            step: 1.0,
+            default: 20.0,
+        },
+    },
+    FeetSettingSpec {
+        key: "alert_sound",
+        label: "Alert Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const SACK_VALUE_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "show_all",
+        label: "All Sacks Summary",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_tooltip",
+        label: "Tooltip Value",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const MAGICAL_POWER_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "show_recomb",
+        label: "Include Recombobulator",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_unbuyable",
+        label: "Show Soulbound/Unpriced",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const ITEM_LIST_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "show_in_chests",
+        label: "Show In Chests",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "search_inventory",
+        label: "Dim Non-matching Slots",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "price_on_hover",
+        label: "Price On Hover",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "pet_prices",
+        label: "Pet Prices Tooltip",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "dungeon_quality",
+        label: "Dungeon Quality Tooltip",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "dye_hex",
+        label: "Dye Hex Tooltip",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const DYE_PREVIEW_SETTINGS: &[FeetSettingSpec] = &[FeetSettingSpec {
+    key: "mode",
+    label: "Preview Mode",
+    kind: SettingKind::Choice {
+        options: &["Preview", "Stay"],
+        default: 0,
+    },
+}];
+
+pub const TIMECHARM_GUIDE_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "marker",
+        label: "World Marker",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "auto_path",
+        label: "Auto Path",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "side_panel",
+        label: "Side Checklist Panel",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "blood_effigies",
+        label: "Blood Effigies",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "correct_answers",
+        label: "Highlight Barry Answers",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
 pub const MODULES: &[ModuleSpec] = &[
     ModuleSpec {
         id: "click_gui",
@@ -1000,6 +1153,54 @@ pub const MODULES: &[ModuleSpec] = &[
         description: "World-projected HP bars with SkyBlock nametag parsing.",
         default_enabled: false,
         settings: MOB_HEALTH_BARS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "croesus_profit",
+        name: "Croesus Profit",
+        category: Category::SkyBlock,
+        description: "Dungeon/Kuudra chest profit preview, best slot highlight & alerts.",
+        default_enabled: false,
+        settings: CROESUS_PROFIT_SETTINGS,
+    },
+    ModuleSpec {
+        id: "sack_value",
+        name: "Sack Value",
+        category: Category::SkyBlock,
+        description: "Instant-sell value breakdown and tooltips for SkyBlock sacks.",
+        default_enabled: false,
+        settings: SACK_VALUE_SETTINGS,
+    },
+    ModuleSpec {
+        id: "magical_power",
+        name: "Magical Power",
+        category: Category::SkyBlock,
+        description: "Ranks cheapest MP upgrades beside the Accessory Bag.",
+        default_enabled: false,
+        settings: MAGICAL_POWER_SETTINGS,
+    },
+    ModuleSpec {
+        id: "item_list",
+        name: "Item List",
+        category: Category::SkyBlock,
+        description: "Searchable side panel, calculator & quality/dye/pet tooltips.",
+        default_enabled: false,
+        settings: ITEM_LIST_SETTINGS,
+    },
+    ModuleSpec {
+        id: "dye_preview",
+        name: "Dye Preview",
+        category: Category::SkyBlock,
+        description: "Standalone armor dye preview screen (/feet dye).",
+        default_enabled: false,
+        settings: DYE_PREVIEW_SETTINGS,
+    },
+    ModuleSpec {
+        id: "timecharm_guide",
+        name: "Timecharm Guide",
+        category: Category::Rift,
+        description: "All 8 Rift Timecharms tracker, Barry answers & Blood Effigies.",
+        default_enabled: false,
+        settings: TIMECHARM_GUIDE_SETTINGS,
     },
 ];
 
@@ -1569,13 +1770,13 @@ mod tests {
     #[test]
     fn filter_modules_by_category_and_search() {
         assert_eq!(filter_modules(Category::All, "").len(), MODULES.len());
-        assert_eq!(MODULES.len(), 23);
+        assert_eq!(MODULES.len(), 29);
         assert_eq!(filter_modules(Category::Ui, "").len(), 1);
-        assert_eq!(filter_modules(Category::SkyBlock, "").len(), 8);
+        assert_eq!(filter_modules(Category::SkyBlock, "").len(), 13);
         assert_eq!(filter_modules(Category::Dungeon, "").len(), 2);
         assert_eq!(filter_modules(Category::Render, "").len(), 3);
         assert_eq!(filter_modules(Category::Kuudra, "").len(), 4);
-        assert_eq!(filter_modules(Category::Rift, "").len(), 5);
+        assert_eq!(filter_modules(Category::Rift, "").len(), 6);
         assert_eq!(filter_modules(Category::All, "click").len(), 2);
         assert_eq!(filter_modules(Category::All, "accent").len(), 1);
         assert_eq!(filter_modules(Category::All, "ragnarock").len(), 1);

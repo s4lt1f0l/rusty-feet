@@ -39,11 +39,11 @@ Tracks all **31 registered modules** from Feet (`0.41.0`, Fabric 26.3) ported to
 | 21 | `VampireSlayer` | Rift | 4 | `entities_in`, `entity().custom_name`, `play_sound` (wither dedup), `submit_custom_geometry` (`WorldDepth::Tested`), `render_gui_post` | coded |
 | 22 | `ArmorHud` | Render | 4 | `local_equipment`, `max_damage`, `DrawContext::item_stack`, `render_gui_post` | coded |
 | 23 | `MobHealthBars` | Render | 4 | `entities_in`, `client_living_snapshot`, `client_entity_flags`, `entity().custom_name`, `project`, `render_gui_post` | coded |
-| 24 | `CroesusProfit` | SkyBlock | 5 | `screen_render_foreground`/`post`, `menu_slot`, `menu_slot_boxes`, `core/prices.rs` | planned |
-| 25 | `SackValue` | SkyBlock | 5 | `screen_render_post`, `menu_slot`, `core/prices.rs` | planned |
-| 26 | `MagicalPower` | SkyBlock | 5 | `assets/accessories.json`, `core/prices.rs`, `core/http.rs`, `screen_render_post` | planned |
-| 27 | `ItemList` | SkyBlock | 5 | SkyHanni/NEU cache, `screen_render_post`, `screen_exclusion_areas`, `render_tooltip_gather_components` | planned |
-| 28 | `DyePreview` | SkyBlock | 5 | `mod_screen_open`, `DrawContext::item_stack` | planned |
-| 29 | `TimecharmGuide` | Rift | 5 | `core/http.rs`, `screen_render_post`, `WorldDrawContext` (depth-tested) | planned |
+| 24 | `CroesusProfit` | SkyBlock | 5 | `screen_render_post`, `menu_slot`, `menu_slot_boxes`, `core/prices.rs`, `core/item.rs` | coded |
+| 25 | `SackValue` | SkyBlock | 5 | `screen_render_post`, `menu_slot`, `item_tooltip`, `config_files`, `core/prices.rs` | coded |
+| 26 | `MagicalPower` | SkyBlock | 5 | `include_str!("accessories.json")`, `screen_render_post`, `screen_mouse_scrolled_pre`, `screen_exclusion_areas`, `config_files`, `core/prices.rs` | coded |
+| 27 | `ItemList` | SkyBlock | 5 | `screen_render_post`, `menu_slot_boxes`, `screen_exclusion_areas`, `item_tooltip`, `screen_char_typed_pre` | coded |
+| 28 | `DyePreview` | SkyBlock | 5 | `/feet dye`, `mod_screen_open`, `local_equipment`, `DrawContext::item_stack`, `http_get` (`DyeList`), `config_files` | coded |
+| 29 | `TimecharmGuide` | Rift | 5 | `core/repo.rs` (`RiftEffigies`), `client_chat_received`, `screen_render_post`, `screen_exclusion_areas`, `submit_custom_geometry` (`WorldDepth::Tested`), `config_files` | coded |
 | 30 | `PeachBlossom` | Render | 6 | `client_particle_added`, `register_particle_providers` | planned |
 | 31 | `LavaReplacement` | Render | 6 | `register_fluid_models` / pack asset override | planned |

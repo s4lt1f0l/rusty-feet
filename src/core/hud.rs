@@ -268,6 +268,54 @@ pub const ARMOR_HUD: HudSpec = HudSpec {
     preview_text: "Helmet 100%\nChestplate 98%\nLeggings 95%\nBoots 92%",
 };
 
+pub const CROESUS_LIST_HUD: HudSpec = HudSpec {
+    id: "croesus_list",
+    title: "Croesus Profit List",
+    default_pos: HudPosition {
+        rx: 0.72,
+        ry: 0.25,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Chest Profit · M7\n★ Bedrock +32.5M\n  Obsidian +1.2M",
+};
+
+pub const CROESUS_ALERT_HUD: HudSpec = HudSpec {
+    id: "croesus_alert",
+    title: "Big Profit Alert",
+    default_pos: HudPosition {
+        rx: 0.5,
+        ry: 0.16,
+        scale: 1.2,
+        enabled: true,
+    },
+    preview_text: "NECRON'S HANDLE +32.5M!\nM7 · Bedrock Chest",
+};
+
+pub const SACK_VALUE_HUD: HudSpec = HudSpec {
+    id: "sack_value",
+    title: "Sack Value",
+    default_pos: HudPosition {
+        rx: 0.72,
+        ry: 0.25,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Sack Value · Mining Sack\nTotal: 1.24M (instant sell)",
+};
+
+pub const TIMECHARM_HUD: HudSpec = HudSpec {
+    id: "timecharm_guide",
+    title: "Timecharm Guide",
+    default_pos: HudPosition {
+        rx: 0.008,
+        ry: 0.26,
+        scale: 1.0,
+        enabled: true,
+    },
+    preview_text: "Timecharms 0/8\nSupreme Timecharm\nKill Deadgehogs for 24 Spines",
+};
+
 pub const ALL_HUDS: &[HudSpec] = &[
     BANNER_HUD,
     CPS_HUD,
@@ -290,6 +338,10 @@ pub const ALL_HUDS: &[HudSpec] = &[
     DANCE_ROOM_HUD,
     VAMPIRE_ALERT_HUD,
     ARMOR_HUD,
+    CROESUS_LIST_HUD,
+    CROESUS_ALERT_HUD,
+    SACK_VALUE_HUD,
+    TIMECHARM_HUD,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]

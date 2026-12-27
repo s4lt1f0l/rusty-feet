@@ -116,6 +116,25 @@ impl PriceStore {
         self.lowest_bins.get(id).copied()
     }
 
+    pub fn price_cached(&self, id: &str) -> Option<f64> {
+        if id.is_empty() {
+            return None;
+        }
+        if let Some(&p) = self.bazaar.get(id) {
+            return Some(p);
+        }
+        if let Some(&p) = self.lowest_bins.get(id) {
+            return Some(p);
+        }
+        self.auction_cache.get(id).and_then(|e| e.price)
+    }
+
+    pub fn exists(&self, id: &str) -> bool {
+        self.bazaar.contains_key(id)
+            || self.lowest_bins.contains_key(id)
+            || self.item_ids.contains(id)
+    }
+
     #[allow(dead_code)]
     pub fn bazaar_orders(&self, id: &str) -> Option<(f64, f64)> {
         self.bazaar_orders.get(id).copied()
@@ -283,9 +302,9 @@ impl PriceStore {
                 }
                 PriceUpdateOutcome::Ignored
             }
-            HttpPurpose::Custom { .. } | HttpPurpose::SkyHanniRepo { .. } => {
-                PriceUpdateOutcome::Ignored
-            }
+            HttpPurpose::Custom { .. }
+            | HttpPurpose::SkyHanniRepo { .. }
+            | HttpPurpose::DyeList => PriceUpdateOutcome::Ignored,
         }
     }
 
