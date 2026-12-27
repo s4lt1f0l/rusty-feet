@@ -1,6 +1,6 @@
 # Feet-Horizon Port Ledger
 
-Tracks all **36 registered modules** (31 ported from Feet `0.41.0`, Fabric 26.3, plus 5 new Kuudra Suite modules ported from IQ & Phantom Addons) on Horizon (`0342a42`, MC 26.4.1).
+Tracks all **45 registered modules** (31 ported from Feet `0.41.0`, Fabric 26.3, 5 Kuudra Suite modules ported from IQ & Phantom Addons, `ProtectItem`, `SlotLocking`, plus 7 QoL modules) on Horizon (`0342a42`, MC 26.4.1).
 
 - **Strategy:** Option A — 100% portable (`horizon-mod-api` only, zero `[[native.mixin]]` unless approved).
 - **Status key:** `planned` · `in_progress` · `coded` (unit tests + build pass, untested in game) · `done` (verified in game) · `blocked`
@@ -12,7 +12,7 @@ Tracks all **36 registered modules** (31 ported from Feet `0.41.0`, Fabric 26.3,
 | Barebone `/feet`, HUD banner, SDK check | `register_client_commands`, `command`, `render_gui_post`, `chat_line` | done |
 | Phase 1B core backbone (`text`, `protocol`, `location`, `party`, `ticks`, `http`, `prices`, `render3d`, `/feet prices`) | `client_session` (`sidebar`, `tab_list`, `titles`, `boss_bars`, `server`, `latency`, `brand`), `client_packet`, `client_chat_received`, `http_get`/`client_http_response`, `client_connection_init`/`logging_out`, `client_level_load`/`unload`, `submit_custom_geometry`, `WorldDrawContext` | coded |
 
-## Modules (1–36)
+## Modules (1–45)
 
 | # | Module | Category | Phase | Horizon API Home | Status |
 |---|---|---|---|---|---|
@@ -52,3 +52,12 @@ Tracks all **36 registered modules** (31 ported from Feet `0.41.0`, Fabric 26.3,
 | 34 | `KuudraBuild` | Kuudra | KS3 | `client_chat_received`, `play_sound`, `render_living_tint`, `render_name_tag`, `submit_custom_geometry`, `render_gui_post`, `PartyChatOutbox` | coded |
 | 35 | `KuudraTrackers` | Kuudra | KS5 | `client_chat_received`, `client_tick_post`, `screen_render_post` (Croesus profit hook), `config_files`, `render_gui_post`, `/feet kuudra pb\|chests\|profit reset` | coded |
 | 36 | `KuudraQol` | Kuudra | KS6 | `client_chat_received`, `client_tick_post`, `screen_render_post`, `screen_key_pressed_pre`, `container_mouse_input_pre`, `client_click_input`, `key_mapping_pre`, `gui_layer_pre`, `client_particle_added`, `render_name_tag` (armor-stand tag hider), `submit_custom_geometry`, `/feet kuudra shitter` | coded |
+| 37 | `ProtectItem` | SkyBlock | SB | `key_mapping_pre`, `container_mouse_input_pre`, `screen_key_pressed_pre`, `item_tooltip`, `config_files` (`feet/protected-items.json`), `/feet protect [id\|list\|clear]` | coded |
+| 38 | `SlotLocking` | SkyBlock | SB | `key_mapping_pre`, `container_mouse_input_pre` (`MenuClick::Swap` binding), `screen_key_pressed_pre`, `screen_key_released_pre`, `screen_render_post`, `screen_closing`, `config_files` (`feet/slot-locks.json`) | coded |
+| 39 | `CopyChat` | SkyBlock | QoL | `client_chat_received`, `client_chat_clear`, `screen_mouse_button_pressed_pre` (Ctrl+Click, Shift for color codes), `screen_mouse_button_released_pre`, `screen_mouse_scrolled_pre`, `screen_render_post`, `screen_closing`, `set_clipboard_text` (native) | coded |
+| 40 | `RarityOutline` | Render | QoL | `screen_render_foreground` (containers & inventory), `render_gui_post` (hotbar via `local_inventory`) | coded |
+| 41 | `ViewBobbing` | Render | QoL | `client_tick_post` (`graphics_options`, `set_client_option(ClientOption::ViewBobbing)`) | coded |
+| 42 | `FullBright` | Render | QoL | `client_tick_post` (`fullbright`, `set_fullbright`, `ClientOption::Brightness`), `night_vision_scale`, `client_level_load` | coded |
+| 43 | `HideEffects` | Render | QoL | `screen_render_inventory_mob_effects`, `gui_layer_pre` (`minecraft:effects`) | coded |
+| 44 | `KeyShortcuts` | SkyBlock | QoL | `input_key`, `mouse_button_post` (`current_screen().is_none()`), `send_chat`, `config_files` (`feet/key-shortcuts.json`, `dungeon 26.3` defaults), `/feet ks` | coded |
+| 45 | `LoadoutKeybinds` | SkyBlock | QoL | `screen_key_pressed_pre`, `screen_mouse_button_pressed_pre`, `screen_render_foreground`, `client_tick_post` (`MenuClick::Pickup`), `config_files` (`feet/loadout-keybinds.json`, Odin defaults), `/feet loadout` | coded |

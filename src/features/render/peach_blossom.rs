@@ -1,5 +1,3 @@
-//! #30 Peach Blossom — ambient falling cherry blossom petals (`PeachBlossom.kt`).
-
 use std::f64::consts::TAU;
 
 #[derive(Debug, Clone)]
@@ -37,7 +35,6 @@ impl PeachBlossomRng {
     }
 }
 
-/// Sample `density` petal spawn positions uniformly across a horizontal disk `height` above `player_pos`.
 pub fn sample_petal_positions(
     player_pos: [f64; 3],
     density: usize,

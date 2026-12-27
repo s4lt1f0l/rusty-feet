@@ -1,9 +1,7 @@
-//! #9 Armor Stacks — Hydra Strike (Terror) and Spirit (Hollow) fast stack tracking.
-
 use crate::core::text::clean_hypixel_text;
 
-pub const HYDRA_SYMBOL: char = '\u{2051}'; // ⁑
-pub const SPIRIT_SYMBOL: char = '\u{26B6}'; // ⚶
+pub const HYDRA_SYMBOL: char = '\u{2051}';
+pub const SPIRIT_SYMBOL: char = '\u{26B6}';
 const HYDRA_COOLDOWN: u64 = 4;
 const LOSS_TICKS: u64 = 80;
 const BAR_GRACE: u64 = 20;
@@ -237,15 +235,12 @@ mod tests {
 
         st.on_arrow_hit(&armor);
         assert_eq!(st.hud_lines(&armor), vec![(format!("1{HYDRA_SYMBOL}"), false)]);
-        // Cooldown blocks immediate second hit.
         st.on_arrow_hit(&armor);
         assert_eq!(st.hud_lines(&armor), vec![(format!("1{HYDRA_SYMBOL}"), false)]);
 
-        // Bar lag of 0 ignored within 20-tick grace.
         st.on_action_bar("1000/1000❤");
         assert_eq!(st.hud_lines(&armor), vec![(format!("1{HYDRA_SYMBOL}"), false)]);
 
-        // Bar rise above predicted accepted immediately.
         st.on_action_bar("1000/1000❤ 5⁑ 20⚶");
         assert_eq!(
             st.hud_lines(&armor),
@@ -255,7 +250,6 @@ mod tests {
             ]
         );
 
-        // After 80 ticks Hydra decays by 1; Spirit holds at max (20).
         for _ in 0..80 {
             st.on_tick(&armor);
         }

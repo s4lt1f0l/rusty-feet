@@ -1,9 +1,5 @@
-//! Pure-Rust text cleanup and formatting helpers for Hypixel SkyBlock.
-
 use std::borrow::Cow;
 
-/// Strip Minecraft legacy formatting pairs (`§` followed by any single char).
-/// Returns `Cow::Borrowed` without allocating when no `'§'` is present.
 #[allow(dead_code)]
 pub fn strip_control_codes(s: &str) -> Cow<'_, str> {
     if !s.contains('§') {
@@ -21,8 +17,6 @@ pub fn strip_control_codes(s: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Strip Unicode Private Use Area glyphs (`U+E000..=U+F8FF`) used by Hypixel.
-/// Returns `Cow::Borrowed` without allocating when none are present.
 #[allow(dead_code)]
 pub fn strip_private_use(s: &str) -> Cow<'_, str> {
     if !s.chars().any(is_private_use) {
@@ -41,8 +35,6 @@ fn is_private_use(c: char) -> bool {
     matches!(c, '\u{E000}'..='\u{F8FF}')
 }
 
-/// Strip control codes and PUA glyphs, collapse repeated ASCII/Unicode whitespace
-/// into single spaces, and trim leading/trailing whitespace.
 pub fn clean_hypixel_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -70,7 +62,6 @@ pub fn clean_hypixel_text(s: &str) -> String {
     out
 }
 
-/// Format coin values concisely matching Feet's `shortFormat`.
 #[allow(dead_code)]
 pub fn short_format_coins(value: f64) -> String {
     if !value.is_finite() {
@@ -89,7 +80,6 @@ pub fn short_format_coins(value: f64) -> String {
     }
 }
 
-/// Format a duration in milliseconds matching Feet's `formatTime`.
 #[allow(dead_code)]
 pub fn format_duration_ms(ms: u64, decimals: usize) -> String {
     if ms == 0 {
@@ -116,7 +106,6 @@ pub fn format_duration_ms(ms: u64, decimals: usize) -> String {
     out
 }
 
-/// Parsed span of text with legacy Minecraft (`§`) formatting applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacySpan {
     pub text: String,
@@ -150,8 +139,6 @@ fn legacy_color_hex(code: char) -> Option<&'static str> {
     }
 }
 
-/// Parse legacy Minecraft `§` formatting codes into flat styled spans.
-/// Color codes and `§r` reset all active formatting flags, matching vanilla.
 pub fn parse_legacy_spans(input: &str) -> Vec<LegacySpan> {
     if input.is_empty() {
         return Vec::new();
@@ -229,7 +216,6 @@ pub fn parse_legacy_spans(input: &str) -> Vec<LegacySpan> {
     spans
 }
 
-/// Format a number with ASCII thousands separators (e.g. `1234567` -> `"1,234,567"`).
 pub fn format_coins_commas(value: f64) -> String {
     if !value.is_finite() {
         return "0".to_owned();
@@ -251,7 +237,6 @@ pub fn format_coins_commas(value: f64) -> String {
     out
 }
 
-/// Parse either ASCII decimal digits or Roman numerals (case-insensitive).
 #[allow(dead_code)]
 pub fn roman_to_u32(s: &str) -> Option<u32> {
     let trimmed = s.trim();

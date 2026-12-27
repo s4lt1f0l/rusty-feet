@@ -1,5 +1,3 @@
-//! Hypixel party tracking ported from `PartyUtils.kt` (zero regex dependencies).
-
 use crate::core::text::clean_hypixel_text;
 
 const QUEUED_DUNGEON: &str = "Party Finder > Your party has been queued in the dungeon finder!";
@@ -16,7 +14,6 @@ fn is_valid_username(s: &str) -> bool {
     !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// Strip an optional `[RANK]` prefix + space and return a validated Minecraft username.
 fn parse_ranked_name(s: &str) -> Option<&str> {
     let trimmed = s.trim();
     let rest = if let Some(after_open) = trimmed.strip_prefix('[') {
@@ -44,7 +41,6 @@ impl PartyState {
         self.last_leave_ms = 0;
     }
 
-    /// Process a received chat message and return `true` if party state changed.
     pub fn on_chat_message(&mut self, raw_message: &str, self_name: Option<&str>, now_ms: u64) -> bool {
         let msg = clean_hypixel_text(raw_message);
         if msg.is_empty() {

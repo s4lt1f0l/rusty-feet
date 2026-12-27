@@ -1,5 +1,3 @@
-//! #25 Sack Value — instant-sell value breakdown & tooltips for Hypixel sacks (`SackValue.kt`).
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use crate::core::prices::PriceStore;
 use crate::core::text::{clean_hypixel_text, short_format_coins};
@@ -14,7 +12,6 @@ pub fn is_sack_title(title: &str) -> bool {
     clean_hypixel_text(title).contains("Sack")
 }
 
-/// Parse `"Stored: 2,560/20,160"` or `"Stored: 1.5k/20k"` into `u64`.
 pub fn parse_stored_amount(raw: &str) -> Option<u64> {
     let clean = clean_hypixel_text(raw);
     let rest = clean.strip_prefix("Stored: ")?;

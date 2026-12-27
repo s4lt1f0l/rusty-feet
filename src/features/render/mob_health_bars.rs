@@ -1,5 +1,3 @@
-//! #23 Mob Health Bars — world-projected HP bars (`MobHealthBars.kt`).
-
 use crate::core::text::clean_hypixel_text;
 
 #[derive(Debug, Clone)]
@@ -25,7 +23,6 @@ fn parse_scaled_number(raw: &str) -> Option<f64> {
     (val.is_finite() && val >= 0.0).then_some(val * mult)
 }
 
-/// Parse SkyBlock nametags like `"[Lv100] Zealot 13k/13k❤"` into `(name, hp, max_hp)`.
 pub fn parse_skyblock_mob_hp(raw_tag: &str) -> Option<(String, f64, f64)> {
     let clean = clean_hypixel_text(raw_tag);
     let heart_idx = clean.find('❤')?;

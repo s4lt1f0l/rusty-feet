@@ -1,5 +1,3 @@
-//! Pure-Rust client tick scheduler replacing `TickTasks.kt`.
-
 #[derive(Debug, Clone)]
 struct ScheduledTask {
     id: &'static str,
@@ -19,7 +17,6 @@ impl TickScheduler {
         Self::default()
     }
 
-    /// Schedule a one-shot task `delay_ticks` from now (replacing any task with the same `id`).
     pub fn schedule_once(&mut self, id: &'static str, delay_ticks: u64) {
         self.cancel(id);
         let next_tick = self.client_ticks.saturating_add(delay_ticks.max(1));
@@ -30,7 +27,6 @@ impl TickScheduler {
         });
     }
 
-    /// Schedule a repeating task firing every `interval_ticks` (replacing any task with the same `id`).
     pub fn schedule_repeating(&mut self, id: &'static str, interval_ticks: u64) {
         self.cancel(id);
         let interval = interval_ticks.max(1);
@@ -50,8 +46,6 @@ impl TickScheduler {
         self.tasks.clear();
     }
 
-    /// Advance the client tick counter by 1 and push all due task IDs into `due`.
-    /// Allocates nothing when no task is due (or when `due` already has capacity).
     pub fn advance_client_tick(&mut self, due: &mut Vec<&'static str>) {
         self.client_ticks = self.client_ticks.saturating_add(1);
         let now = self.client_ticks;
@@ -95,23 +89,22 @@ mod tests {
         sched.schedule_once("drop_me", 1);
         sched.cancel("drop_me");
 
-        // Replace existing "once" with delay 3.
         sched.schedule_once("once", 3);
 
-        sched.advance_client_tick(&mut due); // tick 2
+        sched.advance_client_tick(&mut due);
         assert!(due.is_empty());
 
-        sched.advance_client_tick(&mut due); // tick 3
+        sched.advance_client_tick(&mut due);
         assert_eq!(due, vec!["rep"]);
 
-        sched.advance_client_tick(&mut due); // tick 4
+        sched.advance_client_tick(&mut due);
         assert_eq!(due, vec!["once"]);
 
-        sched.advance_client_tick(&mut due); // tick 5
+        sched.advance_client_tick(&mut due);
         assert_eq!(due, vec!["rep"]);
 
         sched.clear();
-        sched.advance_client_tick(&mut due); // tick 6
+        sched.advance_client_tick(&mut due);
         assert!(due.is_empty());
     }
 }

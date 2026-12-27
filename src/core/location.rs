@@ -1,5 +1,3 @@
-//! SkyBlock island detection ported from `Island.kt` and `LocationUtils.kt`.
-
 use crate::core::protocol::{HypixelLocationPayload, SessionSnapshot};
 use crate::core::text::clean_hypixel_text;
 
@@ -98,7 +96,6 @@ impl Island {
         }
     }
 
-    /// Match a tab-list `"Area: ..."` or `"Dungeon: ..."` line against known islands.
     pub fn from_area_line(line: &str) -> Option<Self> {
         let cleaned = clean_hypixel_text(line);
         if !cleaned.starts_with("Area: ") && !cleaned.starts_with("Dungeon: ") {
@@ -111,7 +108,6 @@ impl Island {
         })
     }
 
-    /// Map a Hypixel Mod API `mode` string to an [`Island`].
     pub fn from_hypixel_mode(mode: &str) -> Option<Self> {
         match mode.trim().to_ascii_lowercase().as_str() {
             "hub" => Some(Self::Hub),
@@ -140,7 +136,6 @@ impl Island {
     }
 }
 
-/// Extract a lobby ID matching `\d\d/\d\d/\d\d (\w{1,6})` from a cleaned scoreboard line.
 pub fn parse_lobby_id(line: &str) -> Option<String> {
     let cleaned = clean_hypixel_text(line);
     let bytes = cleaned.as_bytes();
@@ -324,7 +319,6 @@ mod tests {
     fn extracts_lobby_id_from_cleaned_scoreboard_line() {
         assert_eq!(parse_lobby_id("§712/27/26 §8m147A"), Some("m147A".into()));
         assert_eq!(parse_lobby_id("01/02/26 mini9A  "), Some("mini9A".into()));
-        // Matches LocationUtils.kt's `\w{0,6}` cap.
         assert_eq!(parse_lobby_id("01/02/26 mini99Z  "), Some("mini99".into()));
         assert_eq!(parse_lobby_id("12/27/26 "), None);
         assert_eq!(parse_lobby_id("Not a date"), None);

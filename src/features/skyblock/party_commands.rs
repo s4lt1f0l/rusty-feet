@@ -1,5 +1,3 @@
-//! #7 Party Commands — `!` commands in party chat, confirm/auto queue, blacklist, and `!dt`.
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use crate::core::party::PartyState;
 use crate::core::text::clean_hypixel_text;
@@ -655,7 +653,6 @@ impl PartyCommandsState {
                     "Auto requeue skipped: someone left the party.".into(),
                 ));
             } else if party.in_party && !party.is_leader(ctx.self_name) {
-                // Non-leader never requeues.
             } else {
                 self.enqueue(
                     "instancerequeue".into(),
@@ -830,17 +827,14 @@ mod tests {
         };
         let cfg = test_cfg(PartyCmdMode::Auto);
 
-        // Regular command ignored for blacklisted player.
         st.on_chat_message("Party > Troll: !fps", &party, &cfg, &test_ctx(1_000));
         assert!(st.tick_outbox(1_000).is_none());
 
-        // !dt still works for blacklisted player and suppresses auto requeue.
         st.on_chat_message("Party > Troll: !dt brb water", &party, &cfg, &test_ctx(1_100));
         let end_actions = st.on_chat_message("> EXTRA STATS <", &party, &cfg, &test_ctx(2_000));
         assert!(end_actions.iter().any(|a| matches!(a, PartyCmdAction::TitleAlert(_))));
         assert!(st.tick_outbox(5_000).is_none());
 
-        // Blacklist JSON roundtrip.
         let mut other = PartyCommandsState::default();
         other.load_blacklist_json(&st.blacklist_to_json());
         assert!(other.blacklist.contains("troll"));

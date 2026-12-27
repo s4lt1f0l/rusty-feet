@@ -1,5 +1,3 @@
-//! Shared Kuudra phase/tier state machine and throttled party-chat outbox (pure Rust, zero `mod_api`).
-
 use crate::core::text::clean_hypixel_text;
 use std::collections::{HashSet, VecDeque};
 
@@ -158,7 +156,6 @@ impl PartyChatOutbox {
         true
     }
 
-    /// Enqueues a party-chat message, prefixing `/pc ` unless the message is already a slash command.
     pub fn enqueue_party(&mut self, key: impl Into<String>, body: String, now_ms: u64) -> bool {
         let trimmed = body.trim();
         if trimmed.is_empty() {
@@ -324,7 +321,6 @@ mod tests {
         assert!(run.is_active());
         assert_eq!(run.run_id, 1);
 
-        // Duplicate start line does not re-emit transition or wipe run_id.
         assert_eq!(run.on_chat(SUPPLY_START_MSG, 2_000), None);
         assert_eq!(run.run_id, 1);
 

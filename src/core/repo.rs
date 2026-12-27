@@ -1,5 +1,3 @@
-//! Shared SkyHanni-REPO JSON loader with in-memory + `ConfigFiles` disk cache.
-
 use crate::core::http::{HttpPurpose, HttpQueue};
 use crate::core::json::{JsonValue, parse_json};
 use mod_api::{ConfigFiles, ConfigPath};
@@ -27,7 +25,6 @@ pub fn sanitize_cache_path(path: &str) -> String {
     out
 }
 
-/// Parse SkyHanni-REPO `"x:y:z"` coordinate string into `[f64; 3]`.
 pub fn parse_sh_vec(s: &str) -> Option<[f64; 3]> {
     let mut parts = s.trim().split(':');
     let x = parts.next()?.trim().parse::<f64>().ok()?;
@@ -57,8 +54,6 @@ impl RepoStore {
         self.failed.contains(path)
     }
 
-    /// Return cached JSON if available, else try loading from disk cache, else enqueue HTTP fetch.
-    /// Returns `true` if `self.get(path)` is now populated in memory.
     pub fn ensure_loaded(
         &mut self,
         path: &str,

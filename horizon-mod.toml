@@ -14,3 +14,43 @@ game = "26.4.1"
 horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 http = true
+
+[[native.mixin]]
+id = "pack_disabler_push"
+target = "horizon_client::game::server_packs::Game<'_>::handle_pack_push"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/pack_push.rs"
+bindings = [
+    { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+    { name = "p", ty = "&ResourcePackPush", value = "&p" },
+]
+
+[[native.mixin]]
+id = "pack_disabler_draw_item"
+target = "horizon_client::game::item_draw::Game<'_>::draw_item_model"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/draw_item.rs"
+bindings = [
+    { name = "game", ty = "&Game<'_>", value = "&*self" },
+    { name = "batch", ty = "&mut HudBatch", value = "batch" },
+    { name = "stack", ty = "&ItemStack", value = "stack" },
+    { name = "x", ty = "f32", value = "x" },
+    { name = "y", ty = "f32", value = "y" },
+]
+
+[[native.mixin]]
+id = "pack_disabler_resolve_item"
+target = "horizon_client::game::item_draw::Game<'_>::resolve_item_in_hand"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/resolve_item.rs"
+bindings = [
+    { name = "game", ty = "&Game<'_>", value = "&*self" },
+    { name = "stack", ty = "&ItemStack", value = "stack" },
+    { name = "display", ty = "DisplayContext", value = "display" },
+    { name = "owner", ty = "Option<&OwnerState>", value = "owner" },
+    { name = "seed", ty = "i32", value = "seed" },
+    { name = "hand", ty = "CitHand", value = "hand" },
+]

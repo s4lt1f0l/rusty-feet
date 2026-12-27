@@ -1,5 +1,3 @@
-//! #8 Corpse Profit — Glacite Mineshaft corpse loot parser, pricing, and Session/All-Time stats.
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use crate::core::location::Island;
 use crate::core::prices::PriceStore;

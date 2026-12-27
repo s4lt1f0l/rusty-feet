@@ -1,15 +1,81 @@
-//! Native Rust ClickGUI (`#1 ClickGUIModule`) with pure layout/interaction and thin `DrawContext` rendering.
-
 use crate::core::config::{FeetConfig, MOD_VERSION, SettingValue};
 use crate::core::hud::point_in_rect;
+use crate::features::skyblock::key_shortcuts::{
+    KeyShortcutsState, display_key_label, is_unbound_key, mouse_button_to_key_name,
+};
+use crate::features::skyblock::loadout_keybinds::LoadoutKeybindsState;
 use mod_api::DrawContext;
 
 const LINE_HEIGHT: f32 = 9.0;
-const CARD_HEADER_H: f32 = 28.0;
+const CARD_HEADER_H: f32 = 22.0;
 const SETTING_ROW_H: f32 = 22.0;
 const CARD_GAP: f32 = 6.0;
 const SIDEBAR_CAT_H: f32 = 22.0;
 const MAX_SEARCH_CHARS: usize = 48;
+const MAX_SHORTCUT_CMD_CHARS: usize = 120;
+const LOADOUT_EXTRA_ROWS: usize = 15;
+
+pub const KUUDRA_SHOP_KEY_SETTINGS: [&str; 9] = [
+    "shop_key_1",
+    "shop_key_2",
+    "shop_key_3",
+    "shop_key_4",
+    "shop_key_5",
+    "shop_key_6",
+    "shop_key_7",
+    "shop_key_8",
+    "shop_key_9",
+];
+
+pub const KUUDRA_SHOP_KEY_DEFAULTS: [&str; 9] = [
+    "key.keyboard.1",
+    "key.keyboard.2",
+    "key.keyboard.3",
+    "key.keyboard.4",
+    "key.keyboard.5",
+    "key.keyboard.6",
+    "key.keyboard.7",
+    "key.keyboard.8",
+    "key.keyboard.9",
+];
+
+pub fn kuudra_shop_slot_for_key(cfg: &FeetConfig, key: &str) -> Option<usize> {
+    if is_unbound_key(key) {
+        return None;
+    }
+    for idx in 0..9 {
+        let bound = cfg.setting_text(
+            "kuudra_qol",
+            KUUDRA_SHOP_KEY_SETTINGS[idx],
+            KUUDRA_SHOP_KEY_DEFAULTS[idx],
+        );
+        if !is_unbound_key(&bound) && bound.eq_ignore_ascii_case(key) {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+pub fn slot_locking_key(cfg: &FeetConfig) -> String {
+    cfg.setting_text("slot_locking", "lock_key", "key.keyboard.l")
+}
+
+pub fn protect_item_key(cfg: &FeetConfig) -> String {
+    cfg.setting_text("protect_item", "protect_key", "")
+}
+
+pub fn pack_disabler_whitelist_key(cfg: &FeetConfig) -> String {
+    cfg.setting_text("pack_disabler", "whitelist_key", "")
+}
+
+pub fn registered_mapping_for_setting(module_id: &str, setting_key: &str) -> Option<&'static str> {
+    match (module_id, setting_key) {
+        ("click_gui", "open_gui_key") => Some("open_gui"),
+        ("send_coords", "keybind") => Some("send_coords"),
+        ("party_commands", "run_keybind") => Some("pcmd_run"),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveScreen {
@@ -17,11 +83,11 @@ pub enum ActiveScreen {
     ClickGui,
     HudEditor,
     DyePreview,
+    PackDisabler,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
-    All,
     Ui,
     SkyBlock,
     Dungeon,
@@ -32,7 +98,6 @@ pub enum Category {
 
 impl Category {
     pub const ALL_TABS: &[Category] = &[
-        Self::All,
         Self::Ui,
         Self::SkyBlock,
         Self::Dungeon,
@@ -43,7 +108,6 @@ impl Category {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
             Self::Ui => "UI",
             Self::SkyBlock => "SkyBlock",
             Self::Dungeon => "Dungeon",
@@ -67,6 +131,9 @@ pub enum SettingKind {
     Choice {
         options: &'static [&'static str],
         default: usize,
+    },
+    Keybind {
+        default: &'static str,
     },
 }
 
@@ -107,6 +174,13 @@ pub const CLICK_GUI_SETTINGS: &[FeetSettingSpec] = &[
         kind: SettingKind::Choice {
             options: &["Violet", "Cyan", "Emerald", "Amber"],
             default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "open_gui_key",
+        label: "Open GUI Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.right.shift",
         },
     },
 ];
@@ -169,6 +243,11 @@ pub const CPS_SETTINGS: &[FeetSettingSpec] = &[
 ];
 
 pub const SEND_COORDS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "keybind",
+        label: "Send Coords Key",
+        kind: SettingKind::Keybind { default: "" },
+    },
     FeetSettingSpec {
         key: "chat",
         label: "Target Chat",
@@ -247,6 +326,11 @@ pub const ULTRA_RARE_SETTINGS: &[FeetSettingSpec] = &[
 ];
 
 pub const PARTY_COMMANDS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "run_keybind",
+        label: "Run Pending Cmd Key",
+        kind: SettingKind::Keybind { default: "" },
+    },
     FeetSettingSpec {
         key: "mode",
         label: "Confirm Mode",
@@ -537,8 +621,71 @@ pub const KUUDRA_QOL_SETTINGS: &[FeetSettingSpec] = &[
     },
     FeetSettingSpec {
         key: "shop_keybinds",
-        label: "1-9 Shop Keybinds",
+        label: "Shop Keybinds",
         kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "shop_key_1",
+        label: "Shop Slot 1 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.1",
+        },
+    },
+    FeetSettingSpec {
+        key: "shop_key_2",
+        label: "Shop Slot 2 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.2",
+        },
+    },
+    FeetSettingSpec {
+        key: "shop_key_3",
+        label: "Shop Slot 3 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.3",
+        },
+    },
+    FeetSettingSpec {
+        key: "shop_key_4",
+        label: "Shop Slot 4 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.4",
+        },
+    },
+    FeetSettingSpec {
+        key: "shop_key_5",
+        label: "Shop Slot 5 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.5",
+        },
+    },
+    FeetSettingSpec {
+        key: "shop_key_6",
+        label: "Shop Slot 6 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.6",
+        },
+    },
+    FeetSettingSpec {
+        key: "shop_key_7",
+        label: "Shop Slot 7 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.7",
+        },
+    },
+    FeetSettingSpec {
+        key: "shop_key_8",
+        label: "Shop Slot 8 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.8",
+        },
+    },
+    FeetSettingSpec {
+        key: "shop_key_9",
+        label: "Shop Slot 9 Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.9",
+        },
     },
     FeetSettingSpec {
         key: "block_pickobulus",
@@ -781,6 +928,154 @@ pub const KUUDRA_SUPPLIES_SETTINGS: &[FeetSettingSpec] = &[
         key: "through_walls",
         label: "Through Walls (3D)",
         kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "reel_range",
+        label: "Supply Reel Range",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "reel_range_radius",
+        label: "Reel Range Radius",
+        kind: SettingKind::Slider {
+            min: 6.0,
+            max: 20.0,
+            step: 0.5,
+            default: 12.0,
+        },
+    },
+];
+
+pub const COPY_CHAT_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "shift_formatted",
+        label: "Shift Copies Color Codes",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_feedback",
+        label: "Show Copied Banner",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const RARITY_OUTLINE_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "show_containers",
+        label: "Containers & Inventory",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_hotbar",
+        label: "Hotbar",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "outline_alpha",
+        label: "Outline Opacity",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 1.0,
+            step: 0.05,
+            default: 0.95,
+        },
+    },
+    FeetSettingSpec {
+        key: "fill_alpha",
+        label: "Fill Opacity",
+        kind: SettingKind::Slider {
+            min: 0.0,
+            max: 1.0,
+            step: 0.05,
+            default: 0.25,
+        },
+    },
+    FeetSettingSpec {
+        key: "outline_thickness",
+        label: "Border Thickness",
+        kind: SettingKind::Slider {
+            min: 1.0,
+            max: 2.0,
+            step: 0.5,
+            default: 1.0,
+        },
+    },
+];
+
+pub const VIEW_BOBBING_SETTINGS: &[FeetSettingSpec] = &[FeetSettingSpec {
+    key: "mode",
+    label: "Mode",
+    kind: SettingKind::Choice {
+        options: &["Disable Bobbing", "Force Enable"],
+        default: 0,
+    },
+}];
+
+pub const FULL_BRIGHT_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "max_brightness",
+        label: "Max Vanilla Brightness",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "no_nv_flicker",
+        label: "No Night Vision Flicker",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const HIDE_EFFECTS_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "hide_inventory",
+        label: "Hide in Inventory GUI",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "hide_hud",
+        label: "Hide Top-Right HUD Icons",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const KEY_SHORTCUTS_SETTINGS: &[FeetSettingSpec] = &[];
+
+pub const LOADOUT_KEYBINDS_SETTINGS: &[FeetSettingSpec] = &[FeetSettingSpec {
+    key: "show_labels",
+    label: "Show Keybind Labels",
+    kind: SettingKind::Toggle { default: true },
+}];
+
+pub const PACK_DISABLER_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "block_server_pack",
+        label: "Block Forced Server Pack",
+        kind: SettingKind::Toggle { default: false },
+    },
+    FeetSettingSpec {
+        key: "block_scope",
+        label: "Server Pack Scope",
+        kind: SettingKind::Choice {
+            options: &["Hypixel SkyBlock", "All Servers"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "model_mode",
+        label: "Custom Item Models",
+        kind: SettingKind::Choice {
+            options: &["Keep Whitelisted", "Strip All", "Keep All"],
+            default: 0,
+        },
+    },
+    FeetSettingSpec {
+        key: "keep_runes",
+        label: "Keep In-Game Runes",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "whitelist_key",
+        label: "Whitelist Hovered Key",
+        kind: SettingKind::Keybind { default: "" },
     },
 ];
 
@@ -1360,6 +1655,74 @@ pub const LAVA_REPLACEMENT_SETTINGS: &[FeetSettingSpec] = &[
     },
 ];
 
+pub const PROTECT_ITEM_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "protect_key",
+        label: "Protect Item Key",
+        kind: SettingKind::Keybind { default: "" },
+    },
+    FeetSettingSpec {
+        key: "block_drop",
+        label: "Block Drop (Q / Outside)",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "block_menus",
+        label: "Block Sell/Salvage/Trade/AH",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "tooltip_badge",
+        label: "Tooltip Badge",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "slot_badge",
+        label: "Slot Badge (P)",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "alert_sound",
+        label: "Alert Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
+pub const SLOT_LOCKING_SETTINGS: &[FeetSettingSpec] = &[
+    FeetSettingSpec {
+        key: "lock_key",
+        label: "Lock / Bind Key",
+        kind: SettingKind::Keybind {
+            default: "key.keyboard.l",
+        },
+    },
+    FeetSettingSpec {
+        key: "block_drop",
+        label: "Block Drop (Q)",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "enable_binding",
+        label: "Slot Binding (Hold Key)",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_lock_overlay",
+        label: "Lock Overlay",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "show_bind_lines",
+        label: "Binding Lines",
+        kind: SettingKind::Toggle { default: true },
+    },
+    FeetSettingSpec {
+        key: "alert_sound",
+        label: "Alert Sound",
+        kind: SettingKind::Toggle { default: true },
+    },
+];
+
 pub const MODULES: &[ModuleSpec] = &[
     ModuleSpec {
         id: "click_gui",
@@ -1649,6 +2012,86 @@ pub const MODULES: &[ModuleSpec] = &[
         default_enabled: false,
         settings: LAVA_REPLACEMENT_SETTINGS,
     },
+    ModuleSpec {
+        id: "protect_item",
+        name: "Protect Item",
+        category: Category::SkyBlock,
+        description: "Blocks dropping or selling/salvaging/trading protected items (/feet protect).",
+        default_enabled: false,
+        settings: PROTECT_ITEM_SETTINGS,
+    },
+    ModuleSpec {
+        id: "slot_locking",
+        name: "Slot Locking",
+        category: Category::SkyBlock,
+        description: "Locks slots (tap L) and binds hotbar/inventory pairs (hold L).",
+        default_enabled: false,
+        settings: SLOT_LOCKING_SETTINGS,
+    },
+    ModuleSpec {
+        id: "copy_chat",
+        name: "Copy Chat",
+        category: Category::SkyBlock,
+        description: "Ctrl+Click any chat line to copy (Ctrl+Shift for color codes).",
+        default_enabled: false,
+        settings: COPY_CHAT_SETTINGS,
+    },
+    ModuleSpec {
+        id: "rarity_outline",
+        name: "Rarity Outline",
+        category: Category::Render,
+        description: "Draws SkyBlock rarity borders and fill tint on containers and hotbar.",
+        default_enabled: false,
+        settings: RARITY_OUTLINE_SETTINGS,
+    },
+    ModuleSpec {
+        id: "view_bobbing",
+        name: "View Bobbing",
+        category: Category::Render,
+        description: "Controls vanilla View Bobbing while walking.",
+        default_enabled: false,
+        settings: VIEW_BOBBING_SETTINGS,
+    },
+    ModuleSpec {
+        id: "full_bright",
+        name: "Full Bright",
+        category: Category::Render,
+        description: "Enables fullbright, max brightness, and disables night vision flicker.",
+        default_enabled: false,
+        settings: FULL_BRIGHT_SETTINGS,
+    },
+    ModuleSpec {
+        id: "hide_effects",
+        name: "Hide Effects",
+        category: Category::Render,
+        description: "Hides potion effect panels in inventory GUIs and top-right HUD icons.",
+        default_enabled: false,
+        settings: HIDE_EFFECTS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "key_shortcuts",
+        name: "Key Shortcuts",
+        category: Category::SkyBlock,
+        description: "Run chat commands with keys or mouse buttons (/feet ks).",
+        default_enabled: false,
+        settings: KEY_SHORTCUTS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "loadout_keybinds",
+        name: "Loadout Keybinds",
+        category: Category::SkyBlock,
+        description: "1-press slot and page keybinds inside /loadout (/feet loadout).",
+        default_enabled: false,
+        settings: LOADOUT_KEYBINDS_SETTINGS,
+    },
+    ModuleSpec {
+        id: "pack_disabler",
+        name: "Pack Disabler",
+        category: Category::SkyBlock,
+        description: "Opt-in forced server pack bypass, item model whitelist, and skull/item replacements (/feet pd).",
+        default_enabled: false,
+        settings: PACK_DISABLER_SETTINGS,
+    },
 ];
 
 pub fn find_module(id: &str) -> Option<&'static ModuleSpec> {
@@ -1664,6 +2107,19 @@ pub fn accent_color(cfg: &FeetConfig) -> u32 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeybindTarget {
+    Setting {
+        module_id: &'static str,
+        setting_key: &'static str,
+        default_enabled: bool,
+    },
+    LoadoutPrev,
+    LoadoutNext,
+    LoadoutSlot(usize),
+    Shortcut(usize),
+}
+
 pub struct ClickGuiState {
     pub selected_category: Category,
     pub search: String,
@@ -1671,25 +2127,35 @@ pub struct ClickGuiState {
     pub scroll: f32,
     pub expanded_module: Option<&'static str>,
     pub dragging_slider: Option<(&'static str, &'static str)>,
+    pub listening_keybind: Option<KeybindTarget>,
+    pub editing_shortcut_cmd: Option<usize>,
 }
 
 impl Default for ClickGuiState {
     fn default() -> Self {
         Self {
-            selected_category: Category::All,
+            selected_category: Category::SkyBlock,
             search: String::new(),
             search_focused: false,
             scroll: 0.0,
             expanded_module: None,
             dragging_slider: None,
+            listening_keybind: None,
+            editing_shortcut_cmd: None,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UiAction {
     None,
     DirtyConfig,
+    DirtyConfigAndSyncKeybind {
+        mapping_id: &'static str,
+        key: String,
+    },
+    DirtyKeybinds,
+    OpenPackDisabler,
     SwitchToHudEditor,
     CloseScreen,
 }
@@ -1750,12 +2216,8 @@ pub fn filter_modules(category: Category, search: &str) -> Vec<&'static ModuleSp
     MODULES
         .iter()
         .filter(|m| {
-            let cat_ok = category == Category::All || m.category == category;
-            if !cat_ok {
-                return false;
-            }
             if q.is_empty() {
-                return true;
+                return m.category == category;
             }
             m.name.to_ascii_lowercase().contains(&q)
                 || m.description.to_ascii_lowercase().contains(&q)
@@ -1763,16 +2225,26 @@ pub fn filter_modules(category: Category, search: &str) -> Vec<&'static ModuleSp
         .collect()
 }
 
-fn card_height(module: &ModuleSpec, expanded: bool) -> f32 {
-    if expanded && !module.settings.is_empty() {
-        CARD_HEADER_H + module.settings.len() as f32 * SETTING_ROW_H + 6.0
+fn extra_row_count(module_id: &str, shortcuts: &KeyShortcutsState) -> usize {
+    match module_id {
+        "loadout_keybinds" => LOADOUT_EXTRA_ROWS,
+        "key_shortcuts" => shortcuts.entries.len() + 1,
+        "pack_disabler" => 1,
+        _ => 0,
+    }
+}
+
+fn card_height(module: &ModuleSpec, expanded: bool, shortcuts: &KeyShortcutsState) -> f32 {
+    let rows = module.settings.len() + extra_row_count(module.id, shortcuts);
+    if expanded && rows > 0 {
+        CARD_HEADER_H + rows as f32 * SETTING_ROW_H + 6.0
     } else {
         CARD_HEADER_H
     }
 }
 
 fn toggle_rect(card: [f32; 4]) -> [f32; 4] {
-    [card[0] + card[2] - 34.0, card[1] + 7.0, 26.0, 14.0]
+    [card[0] + card[2] - 34.0, card[1] + 4.0, 26.0, 14.0]
 }
 
 fn expand_rect(card: [f32; 4]) -> [f32; 4] {
@@ -1786,6 +2258,32 @@ fn setting_row_rect(card: [f32; 4], row_idx: usize) -> [f32; 4] {
         (card[2] - 20.0).max(1.0),
         SETTING_ROW_H - 2.0,
     ]
+}
+
+fn keybind_pill_rect(row: [f32; 4]) -> [f32; 4] {
+    let w = 72.0_f32.min((row[2] * 0.45).max(40.0));
+    [row[0] + row[2] - w - 6.0, row[1] + 2.0, w, row[3] - 4.0]
+}
+
+fn action_button_left_rect(row: [f32; 4]) -> [f32; 4] {
+    let w = ((row[2] - 18.0) * 0.5).max(30.0);
+    [row[0] + 6.0, row[1] + 2.0, w, row[3] - 4.0]
+}
+
+fn action_button_right_rect(row: [f32; 4]) -> [f32; 4] {
+    let w = ((row[2] - 18.0) * 0.5).max(30.0);
+    [row[0] + row[2] - w - 6.0, row[1] + 2.0, w, row[3] - 4.0]
+}
+
+fn shortcut_row_rects(row: [f32; 4]) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    let toggle = [row[0] + 4.0, row[1] + 2.0, 26.0, row[3] - 4.0];
+    let del = [row[0] + row[2] - 20.0, row[1] + 2.0, 16.0, row[3] - 4.0];
+    let key_w = 58.0_f32.min((row[2] * 0.25).max(40.0));
+    let key_pill = [del[0] - key_w - 4.0, row[1] + 2.0, key_w, row[3] - 4.0];
+    let cmd_x = toggle[0] + toggle[2] + 4.0;
+    let cmd_w = (key_pill[0] - cmd_x - 4.0).max(20.0);
+    let cmd_box = [cmd_x, row[1] + 2.0, cmd_w, row[3] - 4.0];
+    (toggle, cmd_box, key_pill, del)
 }
 
 fn slider_track_rect(row: [f32; 4]) -> [f32; 4] {
@@ -1805,17 +2303,119 @@ fn snap_slider(mouse_x: f32, track: [f32; 4], min: f64, max: f64, step: f64) -> 
     } else {
         raw
     };
-    // Avoid ugly float tails like 1.2000000000000002 in display/JSON.
     (snapped.clamp(min, max) * 1000.0).round() / 1000.0
 }
 
-fn max_scroll(layout: &GuiLayout, ui: &ClickGuiState) -> f32 {
+fn max_scroll(layout: &GuiLayout, ui: &ClickGuiState, shortcuts: &KeyShortcutsState) -> f32 {
     let items = filter_modules(ui.selected_category, &ui.search);
     let total_h: f32 = items
         .iter()
-        .map(|m| card_height(m, ui.expanded_module == Some(m.id)) + CARD_GAP)
+        .map(|m| card_height(m, ui.expanded_module == Some(m.id), shortcuts) + CARD_GAP)
         .sum();
     (total_h - layout.content[3]).max(0.0)
+}
+
+fn apply_keybind(
+    target: KeybindTarget,
+    raw_key: &str,
+    cfg: &mut FeetConfig,
+    loadout: &mut LoadoutKeybindsState,
+    shortcuts: &mut KeyShortcutsState,
+) -> UiAction {
+    let norm = if is_unbound_key(raw_key) {
+        String::new()
+    } else {
+        raw_key.trim().to_ascii_lowercase()
+    };
+    match target {
+        KeybindTarget::Setting {
+            module_id,
+            setting_key,
+            default_enabled,
+        } => {
+            cfg.set_setting_preserving_default(
+                module_id,
+                default_enabled,
+                setting_key,
+                SettingValue::Text(norm.clone()),
+            );
+            if let Some(mapping_id) = registered_mapping_for_setting(module_id, setting_key) {
+                UiAction::DirtyConfigAndSyncKeybind {
+                    mapping_id,
+                    key: norm,
+                }
+            } else {
+                UiAction::DirtyConfig
+            }
+        }
+        KeybindTarget::LoadoutPrev => {
+            if loadout.set_prev_key(&norm) {
+                UiAction::DirtyKeybinds
+            } else {
+                UiAction::None
+            }
+        }
+        KeybindTarget::LoadoutNext => {
+            if loadout.set_next_key(&norm) {
+                UiAction::DirtyKeybinds
+            } else {
+                UiAction::None
+            }
+        }
+        KeybindTarget::LoadoutSlot(idx) => {
+            if loadout.set_slot_key(idx, &norm) {
+                UiAction::DirtyKeybinds
+            } else {
+                UiAction::None
+            }
+        }
+        KeybindTarget::Shortcut(idx) => {
+            if shortcuts.set_entry_key(idx, &norm) {
+                UiAction::DirtyKeybinds
+            } else {
+                UiAction::None
+            }
+        }
+    }
+}
+
+pub fn finish_editing_shortcut_cmd(
+    ui: &mut ClickGuiState,
+    shortcuts: &mut KeyShortcutsState,
+) -> bool {
+    let Some(idx) = ui.editing_shortcut_cmd.take() else {
+        return false;
+    };
+    shortcuts.normalize_entry_command(idx)
+}
+
+fn loadout_row_info(extra_idx: usize) -> Option<(&'static str, KeybindTarget)> {
+    match extra_idx {
+        0 => Some(("Previous Page", KeybindTarget::LoadoutPrev)),
+        1 => Some(("Next Page", KeybindTarget::LoadoutNext)),
+        2 => Some(("Slot 1 Key", KeybindTarget::LoadoutSlot(0))),
+        3 => Some(("Slot 2 Key", KeybindTarget::LoadoutSlot(1))),
+        4 => Some(("Slot 3 Key", KeybindTarget::LoadoutSlot(2))),
+        5 => Some(("Slot 4 Key", KeybindTarget::LoadoutSlot(3))),
+        6 => Some(("Slot 5 Key", KeybindTarget::LoadoutSlot(4))),
+        7 => Some(("Slot 6 Key", KeybindTarget::LoadoutSlot(5))),
+        8 => Some(("Slot 7 Key", KeybindTarget::LoadoutSlot(6))),
+        9 => Some(("Slot 8 Key", KeybindTarget::LoadoutSlot(7))),
+        10 => Some(("Slot 9 Key", KeybindTarget::LoadoutSlot(8))),
+        11 => Some(("Slot 10 Key", KeybindTarget::LoadoutSlot(9))),
+        12 => Some(("Slot 11 Key", KeybindTarget::LoadoutSlot(10))),
+        13 => Some(("Slot 12 Key", KeybindTarget::LoadoutSlot(11))),
+        _ => None,
+    }
+}
+
+fn loadout_key_for_extra(loadout: &LoadoutKeybindsState, extra_idx: usize) -> &str {
+    match extra_idx {
+        0 => loadout.config.previous_page.as_str(),
+        1 => loadout.config.next_page.as_str(),
+        n if (2..14).contains(&n) => loadout.config.slots[n - 2].as_str(),
+        _ => "",
+    }
 }
 
 pub fn on_mouse_down(
@@ -1823,37 +2423,63 @@ pub fn on_mouse_down(
     mouse: [f32; 2],
     button: i32,
     cfg: &mut FeetConfig,
+    loadout: &mut LoadoutKeybindsState,
+    shortcuts: &mut KeyShortcutsState,
     ui: &mut ClickGuiState,
 ) -> UiAction {
-    if button != 0 {
+    if let Some(target) = ui.listening_keybind.take() {
+        if button == 1 {
+            return apply_keybind(target, "", cfg, loadout, shortcuts);
+        }
+        if button >= 2
+            && let Some(key_name) = mouse_button_to_key_name(button)
+        {
+            return apply_keybind(target, &key_name, cfg, loadout, shortcuts);
+        }
         return UiAction::None;
     }
+
+    if button != 0 && button != 1 {
+        return UiAction::None;
+    }
+
     let layout = GuiLayout::compute(screen);
 
-    if point_in_rect(mouse, layout.close_btn) {
-        ui.dragging_slider = None;
-        return UiAction::CloseScreen;
-    }
-    if point_in_rect(mouse, layout.edit_hud_btn) {
-        ui.dragging_slider = None;
-        return UiAction::SwitchToHudEditor;
-    }
+    if button == 0 {
+        if point_in_rect(mouse, layout.close_btn) {
+            ui.dragging_slider = None;
+            ui.listening_keybind = None;
+            let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+            return UiAction::CloseScreen;
+        }
+        if point_in_rect(mouse, layout.edit_hud_btn) {
+            ui.dragging_slider = None;
+            ui.listening_keybind = None;
+            let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+            return UiAction::SwitchToHudEditor;
+        }
 
-    if point_in_rect(mouse, layout.search_box) {
-        ui.search_focused = true;
-        return UiAction::None;
-    }
-    ui.search_focused = false;
-
-    for (idx, cat) in Category::ALL_TABS.iter().enumerate() {
-        if point_in_rect(mouse, layout.category_rect(idx)) {
-            ui.selected_category = *cat;
-            ui.scroll = 0.0;
+        if point_in_rect(mouse, layout.search_box) {
+            let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+            ui.search_focused = true;
             return UiAction::None;
+        }
+        ui.search_focused = false;
+
+        for (idx, cat) in Category::ALL_TABS.iter().enumerate() {
+            if point_in_rect(mouse, layout.category_rect(idx)) {
+                let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                ui.selected_category = *cat;
+                ui.scroll = 0.0;
+                return UiAction::None;
+            }
         }
     }
 
     if !point_in_rect(mouse, layout.content) {
+        if button == 0 && finish_editing_shortcut_cmd(ui, shortcuts) {
+            return UiAction::DirtyKeybinds;
+        }
         return UiAction::None;
     }
 
@@ -1861,57 +2487,204 @@ pub fn on_mouse_down(
     let mut y = layout.content[1] - ui.scroll;
     for module in items {
         let expanded = ui.expanded_module == Some(module.id);
-        let h = card_height(module, expanded);
+        let h = card_height(module, expanded, shortcuts);
         let card = [layout.content[0], y, layout.content[2], h];
         y += h + CARD_GAP;
 
-        if point_in_rect(mouse, toggle_rect(card)) {
-            let cur = cfg.module_enabled(module.id, module.default_enabled);
-            cfg.set_module_enabled(module.id, !cur);
-            return UiAction::DirtyConfig;
+        if button == 0 {
+            if point_in_rect(mouse, toggle_rect(card)) {
+                let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                let cur = cfg.module_enabled(module.id, module.default_enabled);
+                cfg.set_module_enabled(module.id, !cur);
+                return UiAction::DirtyConfig;
+            }
+            if point_in_rect(mouse, expand_rect(card)) {
+                let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                ui.expanded_module = if expanded { None } else { Some(module.id) };
+                return UiAction::None;
+            }
         }
-        if point_in_rect(mouse, expand_rect(card)) {
-            ui.expanded_module = if expanded { None } else { Some(module.id) };
-            return UiAction::None;
+
+        if !expanded {
+            continue;
         }
-        if expanded {
-            for (r_idx, setting) in module.settings.iter().enumerate() {
-                let row = setting_row_rect(card, r_idx);
-                if !point_in_rect(mouse, row) {
-                    continue;
+
+        for (r_idx, setting) in module.settings.iter().enumerate() {
+            let row = setting_row_rect(card, r_idx);
+            if !point_in_rect(mouse, row) {
+                continue;
+            }
+            if button == 1 {
+                if matches!(setting.kind, SettingKind::Keybind { .. })
+                    && point_in_rect(mouse, keybind_pill_rect(row))
+                {
+                    let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                    return apply_keybind(
+                        KeybindTarget::Setting {
+                            module_id: module.id,
+                            setting_key: setting.key,
+                            default_enabled: module.default_enabled,
+                        },
+                        "",
+                        cfg,
+                        loadout,
+                        shortcuts,
+                    );
                 }
-                match setting.kind {
-                    SettingKind::Toggle { default } => {
-                        let cur = cfg.setting_bool(module.id, setting.key, default);
-                        cfg.set_setting(module.id, setting.key, SettingValue::Bool(!cur));
+                return UiAction::None;
+            }
+            let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+            match setting.kind {
+                SettingKind::Toggle { default } => {
+                    let cur = cfg.setting_bool(module.id, setting.key, default);
+                    cfg.set_setting_preserving_default(
+                        module.id,
+                        module.default_enabled,
+                        setting.key,
+                        SettingValue::Bool(!cur),
+                    );
+                    return UiAction::DirtyConfig;
+                }
+                SettingKind::Choice { options, default } => {
+                    if !options.is_empty() {
+                        let cur = cfg.setting_choice(module.id, setting.key, options.len(), default);
+                        let next = (cur + 1) % options.len();
+                        cfg.set_setting_preserving_default(
+                            module.id,
+                            module.default_enabled,
+                            setting.key,
+                            SettingValue::Choice(next),
+                        );
                         return UiAction::DirtyConfig;
                     }
-                    SettingKind::Choice { options, default } => {
-                        if !options.is_empty() {
-                            let cur = cfg.setting_choice(module.id, setting.key, options.len(), default);
-                            let next = (cur + 1) % options.len();
-                            cfg.set_setting(module.id, setting.key, SettingValue::Choice(next));
-                            return UiAction::DirtyConfig;
-                        }
+                }
+                SettingKind::Slider {
+                    min,
+                    max,
+                    step,
+                    default: _,
+                } => {
+                    let track = slider_track_rect(row);
+                    let hit_track = [track[0] - 4.0, row[1], track[2] + 8.0, row[3]];
+                    if point_in_rect(mouse, hit_track) {
+                        let val = snap_slider(mouse[0], track, min, max, step);
+                        cfg.set_setting_preserving_default(
+                            module.id,
+                            module.default_enabled,
+                            setting.key,
+                            SettingValue::Number(val),
+                        );
+                        ui.dragging_slider = Some((module.id, setting.key));
+                        return UiAction::DirtyConfig;
                     }
-                    SettingKind::Slider {
-                        min,
-                        max,
-                        step,
-                        default: _,
-                    } => {
-                        let track = slider_track_rect(row);
-                        let hit_track = [track[0] - 4.0, row[1], track[2] + 8.0, row[3]];
-                        if point_in_rect(mouse, hit_track) {
-                            let val = snap_slider(mouse[0], track, min, max, step);
-                            cfg.set_setting(module.id, setting.key, SettingValue::Number(val));
-                            ui.dragging_slider = Some((module.id, setting.key));
-                            return UiAction::DirtyConfig;
-                        }
-                    }
+                }
+                SettingKind::Keybind { .. } => {
+                    ui.listening_keybind = Some(KeybindTarget::Setting {
+                        module_id: module.id,
+                        setting_key: setting.key,
+                        default_enabled: module.default_enabled,
+                    });
+                    return UiAction::None;
                 }
             }
         }
+
+        let base_row = module.settings.len();
+        if module.id == "loadout_keybinds" {
+            for extra_idx in 0..LOADOUT_EXTRA_ROWS {
+                let row = setting_row_rect(card, base_row + extra_idx);
+                if !point_in_rect(mouse, row) {
+                    continue;
+                }
+                if let Some((_, target)) = loadout_row_info(extra_idx) {
+                    if button == 1 {
+                        if point_in_rect(mouse, keybind_pill_rect(row)) {
+                            let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                            return apply_keybind(target, "", cfg, loadout, shortcuts);
+                        }
+                        return UiAction::None;
+                    }
+                    let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                    ui.listening_keybind = Some(target);
+                    return UiAction::None;
+                }
+                if extra_idx == LOADOUT_EXTRA_ROWS - 1 && button == 0 {
+                    let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                    loadout.reset_defaults();
+                    return UiAction::DirtyKeybinds;
+                }
+            }
+        } else if module.id == "key_shortcuts" {
+            let entry_count = shortcuts.entries.len();
+            for entry_idx in 0..entry_count {
+                let row = setting_row_rect(card, base_row + entry_idx);
+                if !point_in_rect(mouse, row) {
+                    continue;
+                }
+                let (toggle_btn, cmd_box, key_pill, del_btn) = shortcut_row_rects(row);
+                if button == 1 {
+                    if point_in_rect(mouse, key_pill) {
+                        let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                        return apply_keybind(
+                            KeybindTarget::Shortcut(entry_idx),
+                            "",
+                            cfg,
+                            loadout,
+                            shortcuts,
+                        );
+                    }
+                    return UiAction::None;
+                }
+                if point_in_rect(mouse, cmd_box) {
+                    if ui.editing_shortcut_cmd != Some(entry_idx) {
+                        let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                        ui.editing_shortcut_cmd = Some(entry_idx);
+                    }
+                    return UiAction::None;
+                }
+                let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                if point_in_rect(mouse, toggle_btn) {
+                    shortcuts.toggle_entry(entry_idx);
+                    return UiAction::DirtyKeybinds;
+                }
+                if point_in_rect(mouse, key_pill) {
+                    ui.listening_keybind = Some(KeybindTarget::Shortcut(entry_idx));
+                    return UiAction::None;
+                }
+                if point_in_rect(mouse, del_btn) {
+                    shortcuts.remove_entry(entry_idx);
+                    let max = max_scroll(&layout, ui, shortcuts);
+                    ui.scroll = ui.scroll.clamp(0.0, max);
+                    return UiAction::DirtyKeybinds;
+                }
+                return UiAction::None;
+            }
+            let action_row = setting_row_rect(card, base_row + entry_count);
+            if button == 0 && point_in_rect(mouse, action_row) {
+                let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                if point_in_rect(mouse, action_button_left_rect(action_row)) {
+                    let new_idx = shortcuts.add_empty_entry();
+                    ui.editing_shortcut_cmd = Some(new_idx);
+                    return UiAction::DirtyKeybinds;
+                }
+                if point_in_rect(mouse, action_button_right_rect(action_row)) {
+                    shortcuts.reset_defaults();
+                    let max = max_scroll(&layout, ui, shortcuts);
+                    ui.scroll = ui.scroll.clamp(0.0, max);
+                    return UiAction::DirtyKeybinds;
+                }
+            }
+        } else if module.id == "pack_disabler" {
+            let row = setting_row_rect(card, base_row);
+            if button == 0 && point_in_rect(mouse, row) {
+                let _ = finish_editing_shortcut_cmd(ui, shortcuts);
+                return UiAction::OpenPackDisabler;
+            }
+        }
+    }
+
+    if button == 0 && finish_editing_shortcut_cmd(ui, shortcuts) {
+        return UiAction::DirtyKeybinds;
     }
     UiAction::None
 }
@@ -1921,6 +2694,7 @@ pub fn on_mouse_drag(
     mouse: [f32; 2],
     button: i32,
     cfg: &mut FeetConfig,
+    shortcuts: &KeyShortcutsState,
     ui: &ClickGuiState,
 ) -> bool {
     if button != 0 {
@@ -1934,7 +2708,7 @@ pub fn on_mouse_drag(
     let mut y = layout.content[1] - ui.scroll;
     for module in items {
         let expanded = ui.expanded_module == Some(module.id);
-        let h = card_height(module, expanded);
+        let h = card_height(module, expanded, shortcuts);
         let card = [layout.content[0], y, layout.content[2], h];
         y += h + CARD_GAP;
         if module.id != mod_id || !expanded {
@@ -1948,7 +2722,12 @@ pub fn on_mouse_drag(
                 let row = setting_row_rect(card, r_idx);
                 let track = slider_track_rect(row);
                 let val = snap_slider(mouse[0], track, min, max, step);
-                cfg.set_setting(module.id, setting.key, SettingValue::Number(val));
+                cfg.set_setting_preserving_default(
+                    module.id,
+                    module.default_enabled,
+                    setting.key,
+                    SettingValue::Number(val),
+                );
                 return true;
             }
         }
@@ -1960,46 +2739,185 @@ pub fn on_mouse_up(ui: &mut ClickGuiState) {
     ui.dragging_slider = None;
 }
 
-pub fn on_scroll(screen: [f32; 2], delta_y: f64, ui: &mut ClickGuiState) {
+pub fn on_scroll(
+    screen: [f32; 2],
+    delta_y: f64,
+    shortcuts: &KeyShortcutsState,
+    ui: &mut ClickGuiState,
+) {
     let layout = GuiLayout::compute(screen);
-    let max = max_scroll(&layout, ui);
+    let max = max_scroll(&layout, ui, shortcuts);
     let next = ui.scroll - (delta_y as f32) * 18.0;
     ui.scroll = next.clamp(0.0, max);
 }
 
-pub fn on_char(c: char, ui: &mut ClickGuiState) -> bool {
+pub fn on_char(
+    c: char,
+    shortcuts: &mut KeyShortcutsState,
+    ui: &mut ClickGuiState,
+) -> Option<UiAction> {
+    if ui.listening_keybind.is_some() {
+        return Some(UiAction::None);
+    }
+    if let Some(idx) = ui.editing_shortcut_cmd {
+        if c.is_control() {
+            return Some(UiAction::None);
+        }
+        if let Some(entry) = shortcuts.entries.get_mut(idx) {
+            if entry.command.chars().count() < MAX_SHORTCUT_CMD_CHARS {
+                entry.command.push(c);
+                shortcuts.dirty = true;
+                return Some(UiAction::DirtyKeybinds);
+            }
+            return Some(UiAction::None);
+        }
+        ui.editing_shortcut_cmd = None;
+        return Some(UiAction::None);
+    }
     if !ui.search_focused || c.is_control() {
-        return false;
+        return None;
     }
     if ui.search.chars().count() < MAX_SEARCH_CHARS {
         ui.search.push(c);
         ui.scroll = 0.0;
     }
-    true
+    Some(UiAction::None)
 }
 
-/// Returns `true` if the key event was consumed by the ClickGUI (so Escape closes when unfocused).
-pub fn on_key(key: &str, ui: &mut ClickGuiState) -> bool {
+pub fn on_key(
+    key: &str,
+    cfg: &mut FeetConfig,
+    loadout: &mut LoadoutKeybindsState,
+    shortcuts: &mut KeyShortcutsState,
+    ui: &mut ClickGuiState,
+) -> Option<UiAction> {
+    if let Some(target) = ui.listening_keybind.take() {
+        if key == "key.keyboard.escape" {
+            return Some(UiAction::None);
+        }
+        if key == "key.keyboard.backspace" || key == "key.keyboard.delete" {
+            return Some(apply_keybind(target, "", cfg, loadout, shortcuts));
+        }
+        if !is_unbound_key(key) {
+            return Some(apply_keybind(target, key, cfg, loadout, shortcuts));
+        }
+        return Some(UiAction::None);
+    }
+    if let Some(idx) = ui.editing_shortcut_cmd {
+        return match key {
+            "key.keyboard.backspace" => {
+                if let Some(entry) = shortcuts.entries.get_mut(idx) {
+                    entry.command.pop();
+                    shortcuts.dirty = true;
+                    Some(UiAction::DirtyKeybinds)
+                } else {
+                    ui.editing_shortcut_cmd = None;
+                    Some(UiAction::None)
+                }
+            }
+            "key.keyboard.escape" | "key.keyboard.enter" | "key.keyboard.kp.enter" => {
+                if finish_editing_shortcut_cmd(ui, shortcuts) {
+                    Some(UiAction::DirtyKeybinds)
+                } else {
+                    Some(UiAction::None)
+                }
+            }
+            _ => Some(UiAction::None),
+        };
+    }
     if !ui.search_focused {
-        return false;
+        return None;
     }
     match key {
         "key.keyboard.backspace" => {
             ui.search.pop();
             ui.scroll = 0.0;
-            true
+            Some(UiAction::None)
         }
-        "key.keyboard.escape" | "key.keyboard.enter" => {
+        "key.keyboard.escape" | "key.keyboard.enter" | "key.keyboard.kp.enter" => {
             ui.search_focused = false;
-            true
+            Some(UiAction::None)
         }
-        _ => true,
+        _ => Some(UiAction::None),
+    }
+}
+
+fn draw_keybind_pill(
+    draw: &mut dyn DrawContext,
+    pill: [f32; 4],
+    key: &str,
+    listening: bool,
+    accent: u32,
+) {
+    let label = if listening {
+        "Press key...".to_owned()
+    } else {
+        display_key_label(key)
+    };
+    let bg = if listening { 0xFF33_284F } else { 0xFF28_2C3F };
+    let border = if listening {
+        0xFFFF_D166
+    } else if is_unbound_key(key) {
+        0xFF3A_3F54
+    } else {
+        accent
+    };
+    let text_color = if listening {
+        0xFFFF_D166
+    } else if is_unbound_key(key) {
+        0xFF8C_92AB
+    } else {
+        0xFFFF_FFFF
+    };
+    draw.fill(pill, bg);
+    draw_border(draw, pill, border);
+    let shown = trim_text_to_width(draw, &label, (pill[2] - 6.0).max(8.0), false);
+    let tw = draw.text_width(&shown);
+    draw.text(
+        &shown,
+        [
+            pill[0] + (pill[2] - tw) * 0.5,
+            pill[1] + (pill[3] - LINE_HEIGHT) * 0.5,
+        ],
+        text_color,
+        false,
+    );
+}
+
+fn trim_text_to_width(draw: &mut dyn DrawContext, text: &str, max_w: f32, keep_tail: bool) -> String {
+    if draw.text_width(text) <= max_w {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if keep_tail {
+        let mut start = 0;
+        while start < chars.len() {
+            let candidate: String = chars[start..].iter().collect();
+            if draw.text_width(&candidate) <= max_w {
+                return candidate;
+            }
+            start += 1;
+        }
+        String::new()
+    } else {
+        let mut end = chars.len();
+        while end > 0 {
+            let mut candidate: String = chars[..end].iter().collect();
+            candidate.push_str("..");
+            if draw.text_width(&candidate) <= max_w {
+                return candidate;
+            }
+            end -= 1;
+        }
+        String::new()
     }
 }
 
 pub fn render_click_gui(
     draw: &mut dyn DrawContext,
     cfg: &FeetConfig,
+    loadout: &LoadoutKeybindsState,
+    shortcuts: &KeyShortcutsState,
     ui: &ClickGuiState,
     mouse: [f32; 2],
 ) {
@@ -2104,7 +3022,7 @@ pub fn render_click_gui(
     let mut y = layout.content[1] - ui.scroll;
     for module in items {
         let expanded = ui.expanded_module == Some(module.id);
-        let h = card_height(module, expanded);
+        let h = card_height(module, expanded, shortcuts);
         let card = [layout.content[0], y, layout.content[2], h];
         y += h + CARD_GAP;
 
@@ -2115,15 +3033,9 @@ pub fn render_click_gui(
         let arrow = if expanded { "v " } else { "> " };
         draw.text(
             &format!("{arrow}{}", module.name),
-            [card[0] + 8.0, card[1] + 5.0],
+            [card[0] + 8.0, card[1] + (CARD_HEADER_H - LINE_HEIGHT) * 0.5],
             if enabled { 0xFFFF_FFFF } else { 0xFFA6_ACCD },
             true,
-        );
-        draw.text(
-            module.description,
-            [card[0] + 8.0, card[1] + 16.0],
-            0xFF7B_8199,
-            false,
         );
 
         draw_switch(draw, toggle_rect(card), enabled, accent);
@@ -2183,7 +3095,166 @@ pub fn render_click_gui(
                             false,
                         );
                     }
+                    SettingKind::Keybind { default } => {
+                        let val = cfg.setting_text(module.id, setting.key, default);
+                        let target = KeybindTarget::Setting {
+                            module_id: module.id,
+                            setting_key: setting.key,
+                            default_enabled: module.default_enabled,
+                        };
+                        let listening = ui.listening_keybind == Some(target);
+                        draw_keybind_pill(draw, keybind_pill_rect(row), &val, listening, accent);
+                    }
                 }
+            }
+
+            let base_row = module.settings.len();
+            if module.id == "loadout_keybinds" {
+                for extra_idx in 0..LOADOUT_EXTRA_ROWS {
+                    let row = setting_row_rect(card, base_row + extra_idx);
+                    draw.fill(row, 0xFF16_1824);
+                    if let Some((label, target)) = loadout_row_info(extra_idx) {
+                        draw.text(
+                            label,
+                            [row[0] + 6.0, row[1] + (row[3] - LINE_HEIGHT) * 0.5],
+                            0xFFD8_DEE9,
+                            false,
+                        );
+                        let key = loadout_key_for_extra(loadout, extra_idx);
+                        let listening = ui.listening_keybind == Some(target);
+                        draw_keybind_pill(draw, keybind_pill_rect(row), key, listening, accent);
+                    } else {
+                        let btn = [row[0] + 6.0, row[1] + 2.0, (row[2] - 12.0).max(20.0), row[3] - 4.0];
+                        let hover = point_in_rect(mouse, btn);
+                        draw.fill(btn, if hover { accent } else { 0xFF26_2A3B });
+                        draw_border(draw, btn, if hover { 0xFFFF_FFFF } else { 0xFF3A_3F54 });
+                        let lbl = "Reset Loadout Keybinds";
+                        let lw = draw.text_width(lbl);
+                        draw.text(
+                            lbl,
+                            [btn[0] + (btn[2] - lw) * 0.5, btn[1] + (btn[3] - LINE_HEIGHT) * 0.5],
+                            0xFFFF_FFFF,
+                            false,
+                        );
+                    }
+                }
+            } else if module.id == "key_shortcuts" {
+                for (entry_idx, entry) in shortcuts.entries.iter().enumerate() {
+                    let row = setting_row_rect(card, base_row + entry_idx);
+                    draw.fill(row, 0xFF16_1824);
+                    let (toggle_btn, cmd_box, key_pill, del_btn) = shortcut_row_rects(row);
+                    draw.fill(
+                        toggle_btn,
+                        if entry.enabled { accent } else { 0xFF33_384F },
+                    );
+                    let tlbl = if entry.enabled { "ON" } else { "OFF" };
+                    let tw = draw.text_width(tlbl);
+                    draw.text(
+                        tlbl,
+                        [
+                            toggle_btn[0] + (toggle_btn[2] - tw) * 0.5,
+                            toggle_btn[1] + (toggle_btn[3] - LINE_HEIGHT) * 0.5,
+                        ],
+                        0xFFFF_FFFF,
+                        false,
+                    );
+
+                    let editing = ui.editing_shortcut_cmd == Some(entry_idx);
+                    draw.fill(cmd_box, 0xFF10_121A);
+                    draw_border(draw, cmd_box, if editing { accent } else { 0xFF3A_3F54 });
+                    let (cmd_raw, cmd_color) = if entry.command.is_empty() && !editing {
+                        ("/command...", 0xFF7B_8199)
+                    } else if editing {
+                        (entry.command.as_str(), 0xFFFF_FFFF)
+                    } else {
+                        (entry.command.as_str(), 0xFFD8_DEE9)
+                    };
+                    let shown_cmd = trim_text_to_width(
+                        draw,
+                        cmd_raw,
+                        (cmd_box[2] - 8.0).max(8.0),
+                        editing,
+                    );
+                    draw.text(
+                        &shown_cmd,
+                        [cmd_box[0] + 4.0, cmd_box[1] + (cmd_box[3] - LINE_HEIGHT) * 0.5],
+                        cmd_color,
+                        false,
+                    );
+
+                    let listening = ui.listening_keybind == Some(KeybindTarget::Shortcut(entry_idx));
+                    draw_keybind_pill(draw, key_pill, &entry.key, listening, accent);
+
+                    let del_hover = point_in_rect(mouse, del_btn);
+                    draw.fill(del_btn, if del_hover { 0xFFDC_2626 } else { 0xFF26_2A3B });
+                    let xw = draw.text_width("X");
+                    draw.text(
+                        "X",
+                        [
+                            del_btn[0] + (del_btn[2] - xw) * 0.5,
+                            del_btn[1] + (del_btn[3] - LINE_HEIGHT) * 0.5,
+                        ],
+                        0xFFFF_FFFF,
+                        false,
+                    );
+                }
+
+                let action_row = setting_row_rect(card, base_row + shortcuts.entries.len());
+                draw.fill(action_row, 0xFF16_1824);
+                let add_btn = action_button_left_rect(action_row);
+                let add_hover = point_in_rect(mouse, add_btn);
+                draw.fill(add_btn, if add_hover { accent } else { 0xFF26_2A3B });
+                draw_border(draw, add_btn, if add_hover { 0xFFFF_FFFF } else { 0xFF3A_3F54 });
+                let add_lbl = "+ Add Shortcut";
+                let aw = draw.text_width(add_lbl);
+                draw.text(
+                    add_lbl,
+                    [
+                        add_btn[0] + (add_btn[2] - aw) * 0.5,
+                        add_btn[1] + (add_btn[3] - LINE_HEIGHT) * 0.5,
+                    ],
+                    0xFFFF_FFFF,
+                    false,
+                );
+
+                let reset_btn = action_button_right_rect(action_row);
+                let reset_hover = point_in_rect(mouse, reset_btn);
+                draw.fill(reset_btn, if reset_hover { accent } else { 0xFF26_2A3B });
+                draw_border(draw, reset_btn, if reset_hover { 0xFFFF_FFFF } else { 0xFF3A_3F54 });
+                let reset_lbl = "Reset Defaults";
+                let rw = draw.text_width(reset_lbl);
+                draw.text(
+                    reset_lbl,
+                    [
+                        reset_btn[0] + (reset_btn[2] - rw) * 0.5,
+                        reset_btn[1] + (reset_btn[3] - LINE_HEIGHT) * 0.5,
+                    ],
+                    0xFFFF_FFFF,
+                    false,
+                );
+            } else if module.id == "pack_disabler" {
+                let row = setting_row_rect(card, base_row);
+                draw.fill(row, 0xFF16_1824);
+                let btn = [
+                    row[0] + 6.0,
+                    row[1] + 2.0,
+                    (row[2] - 12.0).max(20.0),
+                    row[3] - 4.0,
+                ];
+                let hover = point_in_rect(mouse, btn);
+                draw.fill(btn, if hover { accent } else { 0xFF26_2A3B });
+                draw_border(draw, btn, if hover { 0xFFFF_FFFF } else { 0xFF3A_3F54 });
+                let lbl = "Open Whitelist & Replacements Editor";
+                let lw = draw.text_width(lbl);
+                draw.text(
+                    lbl,
+                    [
+                        btn[0] + (btn[2] - lw) * 0.5,
+                        btn[1] + (btn[3] - LINE_HEIGHT) * 0.5,
+                    ],
+                    0xFFFF_FFFF,
+                    false,
+                );
             }
         }
     }
@@ -2216,18 +3287,17 @@ mod tests {
 
     #[test]
     fn filter_modules_by_category_and_search() {
-        assert_eq!(filter_modules(Category::All, "").len(), MODULES.len());
-        assert_eq!(MODULES.len(), 36);
+        assert_eq!(MODULES.len(), 46);
+        assert!(!Category::ALL_TABS.iter().any(|c| c.label() == "All"));
         assert_eq!(filter_modules(Category::Ui, "").len(), 1);
-        assert_eq!(filter_modules(Category::SkyBlock, "").len(), 13);
+        assert_eq!(filter_modules(Category::SkyBlock, "").len(), 19);
         assert_eq!(filter_modules(Category::Dungeon, "").len(), 2);
-        assert_eq!(filter_modules(Category::Render, "").len(), 5);
+        assert_eq!(filter_modules(Category::Render, "").len(), 9);
         assert_eq!(filter_modules(Category::Kuudra, "").len(), 9);
         assert_eq!(filter_modules(Category::Rift, "").len(), 6);
-        assert_eq!(filter_modules(Category::All, "click").len(), 2);
-        assert_eq!(filter_modules(Category::All, "accent").len(), 1);
-        assert_eq!(filter_modules(Category::All, "ragnarock").len(), 1);
-        assert_eq!(filter_modules(Category::All, "nonexistent").len(), 0);
+        assert_eq!(filter_modules(Category::SkyBlock, "accent").len(), 1);
+        assert_eq!(filter_modules(Category::Ui, "ragnarock").len(), 1);
+        assert_eq!(filter_modules(Category::Render, "nonexistent").len(), 0);
     }
 
     #[test]
@@ -2235,48 +3305,87 @@ mod tests {
         let screen = [640.0, 360.0];
         let layout = GuiLayout::compute(screen);
         let mut cfg = FeetConfig::default();
-        let mut ui = ClickGuiState::default();
+        let mut loadout = LoadoutKeybindsState::default();
+        let mut shortcuts = KeyShortcutsState::default();
+        let mut ui = ClickGuiState {
+            selected_category: Category::Ui,
+            ..ClickGuiState::default()
+        };
 
-        // Click Edit HUD button.
         let edit = layout.edit_hud_btn;
         assert_eq!(
-            on_mouse_down(screen, [edit[0] + 5.0, edit[1] + 5.0], 0, &mut cfg, &mut ui),
+            on_mouse_down(
+                screen,
+                [edit[0] + 5.0, edit[1] + 5.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
             UiAction::SwitchToHudEditor
         );
 
-        // Click Close button.
         let close = layout.close_btn;
         assert_eq!(
-            on_mouse_down(screen, [close[0] + 5.0, close[1] + 5.0], 0, &mut cfg, &mut ui),
+            on_mouse_down(
+                screen,
+                [close[0] + 5.0, close[1] + 5.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
             UiAction::CloseScreen
         );
 
-        // Expand ClickGUI card (collapsed by default).
         let card = [layout.content[0], layout.content[1], layout.content[2], CARD_HEADER_H];
         assert_eq!(ui.expanded_module, None);
         assert_eq!(
-            on_mouse_down(screen, [card[0] + 15.0, card[1] + 10.0], 0, &mut cfg, &mut ui),
+            on_mouse_down(
+                screen,
+                [card[0] + 15.0, card[1] + 10.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
             UiAction::None
         );
         assert_eq!(ui.expanded_module, Some("click_gui"));
 
-        // Toggle module off via switch.
         let sw = toggle_rect(card);
         assert_eq!(
-            on_mouse_down(screen, [sw[0] + 4.0, sw[1] + 4.0], 0, &mut cfg, &mut ui),
+            on_mouse_down(
+                screen,
+                [sw[0] + 4.0, sw[1] + 4.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
             UiAction::DirtyConfig
         );
         assert!(!cfg.module_enabled("click_gui", true));
 
-        // Toggle banner_hud setting off (row 0).
         let row0 = setting_row_rect(card, 0);
         assert_eq!(
-            on_mouse_down(screen, [row0[0] + 10.0, row0[1] + 8.0], 0, &mut cfg, &mut ui),
+            on_mouse_down(
+                screen,
+                [row0[0] + 10.0, row0[1] + 8.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
             UiAction::DirtyConfig
         );
         assert!(!cfg.setting_bool("click_gui", "banner_hud", true));
 
-        // Drag hud_scale slider (row 1) to max edge.
         let row1 = setting_row_rect(card, 1);
         let track = slider_track_rect(row1);
         assert_eq!(
@@ -2285,23 +3394,115 @@ mod tests {
                 [track[0] + track[2], track[1] + 3.0],
                 0,
                 &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
                 &mut ui
             ),
             UiAction::DirtyConfig
         );
         assert!((cfg.setting_number("click_gui", "hud_scale", 0.5, 2.0, 1.0) - 2.0).abs() < 1e-6);
-        assert!(on_mouse_drag(screen, [track[0], track[1] + 3.0], 0, &mut cfg, &ui));
+        assert!(on_mouse_drag(
+            screen,
+            [track[0], track[1] + 3.0],
+            0,
+            &mut cfg,
+            &shortcuts,
+            &ui
+        ));
         assert!((cfg.setting_number("click_gui", "hud_scale", 0.5, 2.0, 1.0) - 0.5).abs() < 1e-6);
         on_mouse_up(&mut ui);
         assert_eq!(ui.dragging_slider, None);
 
-        // Cycle theme_accent choice (row 2).
         let row2 = setting_row_rect(card, 2);
         assert_eq!(
-            on_mouse_down(screen, [row2[0] + 10.0, row2[1] + 8.0], 0, &mut cfg, &mut ui),
+            on_mouse_down(
+                screen,
+                [row2[0] + 10.0, row2[1] + 8.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
             UiAction::DirtyConfig
         );
         assert_eq!(cfg.setting_choice("click_gui", "theme_accent", 4, 0), 1);
+
+        let row3 = setting_row_rect(card, 3);
+        let pill = keybind_pill_rect(row3);
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [pill[0] + 5.0, pill[1] + 5.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
+            UiAction::None
+        );
+        assert_eq!(
+            ui.listening_keybind,
+            Some(KeybindTarget::Setting {
+                module_id: "click_gui",
+                setting_key: "open_gui_key",
+                default_enabled: true,
+            })
+        );
+        assert_eq!(
+            on_key("key.keyboard.escape", &mut cfg, &mut loadout, &mut shortcuts, &mut ui),
+            Some(UiAction::None)
+        );
+        assert_eq!(ui.listening_keybind, None);
+        assert_eq!(
+            cfg.setting_text("click_gui", "open_gui_key", "key.keyboard.right.shift"),
+            "key.keyboard.right.shift"
+        );
+
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [pill[0] + 5.0, pill[1] + 5.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
+            UiAction::None
+        );
+        assert_eq!(
+            on_key("key.keyboard.f7", &mut cfg, &mut loadout, &mut shortcuts, &mut ui),
+            Some(UiAction::DirtyConfigAndSyncKeybind {
+                mapping_id: "open_gui",
+                key: "key.keyboard.f7".to_owned(),
+            })
+        );
+        assert_eq!(
+            cfg.setting_text("click_gui", "open_gui_key", "key.keyboard.right.shift"),
+            "key.keyboard.f7"
+        );
+
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [pill[0] + 5.0, pill[1] + 5.0],
+                1,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
+            UiAction::DirtyConfigAndSyncKeybind {
+                mapping_id: "open_gui",
+                key: String::new(),
+            }
+        );
+        assert_eq!(
+            cfg.setting_text("click_gui", "open_gui_key", "key.keyboard.right.shift"),
+            ""
+        );
     }
 
     #[test]
@@ -2309,23 +3510,224 @@ mod tests {
         let screen = [640.0, 360.0];
         let layout = GuiLayout::compute(screen);
         let mut cfg = FeetConfig::default();
+        let mut loadout = LoadoutKeybindsState::default();
+        let mut shortcuts = KeyShortcutsState::default();
         let mut ui = ClickGuiState::default();
 
-        assert!(!on_char('a', &mut ui));
+        assert_eq!(on_char('a', &mut shortcuts, &mut ui), None);
         let sb = layout.search_box;
         assert_eq!(
-            on_mouse_down(screen, [sb[0] + 4.0, sb[1] + 4.0], 0, &mut cfg, &mut ui),
+            on_mouse_down(
+                screen,
+                [sb[0] + 4.0, sb[1] + 4.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
             UiAction::None
         );
         assert!(ui.search_focused);
-        assert!(on_char('c', &mut ui));
-        assert!(on_char('l', &mut ui));
+        assert_eq!(on_char('c', &mut shortcuts, &mut ui), Some(UiAction::None));
+        assert_eq!(on_char('l', &mut shortcuts, &mut ui), Some(UiAction::None));
         assert_eq!(ui.search, "cl");
-        assert!(on_key("key.keyboard.backspace", &mut ui));
+        assert_eq!(
+            on_key("key.keyboard.backspace", &mut cfg, &mut loadout, &mut shortcuts, &mut ui),
+            Some(UiAction::None)
+        );
         assert_eq!(ui.search, "c");
-        assert!(on_key("key.keyboard.escape", &mut ui));
+        assert_eq!(
+            on_key("key.keyboard.escape", &mut cfg, &mut loadout, &mut shortcuts, &mut ui),
+            Some(UiAction::None)
+        );
         assert!(!ui.search_focused);
-        // Escape now passes through so Horizon closes the screen.
-        assert!(!on_key("key.keyboard.escape", &mut ui));
+        assert_eq!(
+            on_key("key.keyboard.escape", &mut cfg, &mut loadout, &mut shortcuts, &mut ui),
+            None
+        );
+    }
+
+    #[test]
+    fn inline_loadout_and_shortcut_keybind_editors() {
+        let screen = [640.0, 420.0];
+        let layout = GuiLayout::compute(screen);
+        let mut cfg = FeetConfig::default();
+        let mut loadout = LoadoutKeybindsState::default();
+        let mut shortcuts = KeyShortcutsState::default();
+
+        let mut ui = ClickGuiState {
+            selected_category: Category::SkyBlock,
+            search: "loadout keybinds".to_owned(),
+            expanded_module: Some("loadout_keybinds"),
+            ..ClickGuiState::default()
+        };
+        let card = [layout.content[0], layout.content[1], layout.content[2], CARD_HEADER_H];
+        let prev_row = setting_row_rect(card, 1);
+        let prev_pill = keybind_pill_rect(prev_row);
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [prev_pill[0] + 5.0, prev_pill[1] + 5.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
+            UiAction::None
+        );
+        assert_eq!(ui.listening_keybind, Some(KeybindTarget::LoadoutPrev));
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [10.0, 10.0],
+                3,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
+            UiAction::DirtyKeybinds
+        );
+        assert_eq!(loadout.config.previous_page, "key.mouse.4");
+
+        let slot1_row = setting_row_rect(card, 3);
+        let slot1_pill = keybind_pill_rect(slot1_row);
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [slot1_pill[0] + 5.0, slot1_pill[1] + 5.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut ui
+            ),
+            UiAction::None
+        );
+        assert_eq!(
+            on_key("key.keyboard.backspace", &mut cfg, &mut loadout, &mut shortcuts, &mut ui),
+            Some(UiAction::DirtyKeybinds)
+        );
+        assert_eq!(loadout.config.slots[0], "");
+
+        let mut sc_ui = ClickGuiState {
+            selected_category: Category::SkyBlock,
+            search: "key shortcuts".to_owned(),
+            expanded_module: Some("key_shortcuts"),
+            ..ClickGuiState::default()
+        };
+        let sc_row0 = setting_row_rect(card, 0);
+        let (toggle_btn, cmd_box, key_pill, _) = shortcut_row_rects(sc_row0);
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [toggle_btn[0] + 4.0, toggle_btn[1] + 4.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut sc_ui
+            ),
+            UiAction::DirtyKeybinds
+        );
+        assert!(!shortcuts.entries[0].enabled);
+
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [key_pill[0] + 5.0, key_pill[1] + 5.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut sc_ui
+            ),
+            UiAction::None
+        );
+        assert_eq!(
+            on_key("key.keyboard.v", &mut cfg, &mut loadout, &mut shortcuts, &mut sc_ui),
+            Some(UiAction::DirtyKeybinds)
+        );
+        assert_eq!(shortcuts.entries[0].key, "key.keyboard.v");
+
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [cmd_box[0] + 4.0, cmd_box[1] + 4.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut sc_ui
+            ),
+            UiAction::None
+        );
+        assert_eq!(sc_ui.editing_shortcut_cmd, Some(0));
+        assert_eq!(
+            on_char('2', &mut shortcuts, &mut sc_ui),
+            Some(UiAction::DirtyKeybinds)
+        );
+        assert_eq!(shortcuts.entries[0].command, "/loadouts2");
+        assert_eq!(
+            on_key("key.keyboard.enter", &mut cfg, &mut loadout, &mut shortcuts, &mut sc_ui),
+            Some(UiAction::None)
+        );
+        assert_eq!(sc_ui.editing_shortcut_cmd, None);
+
+        let action_row = setting_row_rect(card, shortcuts.entries.len());
+        let add_btn = action_button_left_rect(action_row);
+        let before = shortcuts.entries.len();
+        assert_eq!(
+            on_mouse_down(
+                screen,
+                [add_btn[0] + 4.0, add_btn[1] + 4.0],
+                0,
+                &mut cfg,
+                &mut loadout,
+                &mut shortcuts,
+                &mut sc_ui
+            ),
+            UiAction::DirtyKeybinds
+        );
+        assert_eq!(shortcuts.entries.len(), before + 1);
+        assert_eq!(sc_ui.editing_shortcut_cmd, Some(before));
+    }
+
+    #[test]
+    fn kuudra_shop_and_slot_locking_key_resolution() {
+        let mut cfg = FeetConfig::default();
+        assert_eq!(slot_locking_key(&cfg), "key.keyboard.l");
+        assert_eq!(protect_item_key(&cfg), "");
+        cfg.set_setting_preserving_default(
+            "protect_item",
+            false,
+            "protect_key",
+            SettingValue::Text("key.keyboard.p".to_owned()),
+        );
+        assert!(!cfg.module_enabled("protect_item", false));
+        assert_eq!(protect_item_key(&cfg), "key.keyboard.p");
+        assert_eq!(kuudra_shop_slot_for_key(&cfg, "key.keyboard.1"), Some(0));
+        assert_eq!(kuudra_shop_slot_for_key(&cfg, "key.keyboard.9"), Some(8));
+        assert_eq!(kuudra_shop_slot_for_key(&cfg, "key.keyboard.q"), None);
+
+        cfg.set_setting_preserving_default(
+            "kuudra_qol",
+            false,
+            "shop_key_1",
+            SettingValue::Text("key.mouse.4".to_owned()),
+        );
+        cfg.set_setting_preserving_default(
+            "kuudra_qol",
+            false,
+            "shop_key_2",
+            SettingValue::Text(String::new()),
+        );
+        assert!(!cfg.module_enabled("kuudra_qol", false));
+        assert_eq!(kuudra_shop_slot_for_key(&cfg, "key.mouse.4"), Some(0));
+        assert_eq!(kuudra_shop_slot_for_key(&cfg, "key.keyboard.1"), None);
+        assert_eq!(kuudra_shop_slot_for_key(&cfg, "key.keyboard.2"), None);
+        assert_eq!(kuudra_shop_slot_for_key(&cfg, ""), None);
     }
 }

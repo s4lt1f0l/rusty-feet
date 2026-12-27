@@ -1,6 +1,3 @@
-//! #31 Lava Replacement — replaces lava visuals with water texture (`LavaReplacement.kt`).
-//! Uses Horizon's portable `BlockPart::block_render_visibility` + `SectionGeometry` (zero mixins).
-
 use crate::core::location::Island;
 
 pub const WATER_TINT_ARGB: u32 = 0xFF3F_76E4;
@@ -27,7 +24,6 @@ pub fn should_replace(cfg: &LavaReplaceConfig, area: Island) -> bool {
         || (cfg.in_crimson && area == Island::CrimsonIsle)
 }
 
-/// Top face quad (CCW seen from +Y) in section-local coordinates `0.0..=16.0`.
 pub fn water_top_quad_positions(lx: f32, ly: f32, lz: f32) -> [[f32; 3]; 4] {
     let x0 = lx.clamp(0.0, 16.0);
     let x1 = (lx + 1.0).clamp(0.0, 16.0);
@@ -37,7 +33,6 @@ pub fn water_top_quad_positions(lx: f32, ly: f32, lz: f32) -> [[f32; 3]; 4] {
     [[x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0]]
 }
 
-/// Exposed horizontal side face quad (CCW seen from outside) in section-local coordinates `0.0..=16.0`.
 pub fn water_side_quad_positions(lx: f32, ly: f32, lz: f32, dir: [i32; 3]) -> Option<[[f32; 3]; 4]> {
     let x0 = lx.clamp(0.0, 16.0);
     let x1 = (lx + 1.0).clamp(0.0, 16.0);

@@ -1,5 +1,3 @@
-//! #13 Etherwarp Aim — visual-only Etherwarp raycast simulation (`EtherwarpSim.kt`).
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
     Passable,
@@ -68,7 +66,6 @@ const INVALID_SOLID_SUBSTRINGS: &[&str] = &[
     "barrier",
 ];
 
-/// Classify a Minecraft block ID for Etherwarp target / headroom simulation.
 pub fn classify_block_id(id: &str, has_collision: bool) -> BlockKind {
     let path = id.strip_prefix("minecraft:").unwrap_or(id);
     if path == "air" || path == "cave_air" || path == "void_air" {
@@ -86,7 +83,6 @@ pub fn classify_block_id(id: &str, has_collision: bool) -> BlockKind {
     BlockKind::ValidSolid
 }
 
-/// Minecraft look unit vector from yaw and pitch in degrees.
 pub fn look_vector(yaw_deg: f32, pitch_deg: f32) -> [f64; 3] {
     let yaw = f64::from(yaw_deg).to_radians();
     let pitch = f64::from(pitch_deg).to_radians();
@@ -110,7 +106,6 @@ fn step_bound(coord: f64, dir: f64) -> f64 {
     }
 }
 
-/// Amanatides-Woo 3D DDA Etherwarp raycast up to `range` blocks.
 pub fn raycast_etherwarp<F>(
     eye: [f64; 3],
     yaw_deg: f32,
@@ -180,7 +175,6 @@ mod tests {
 
     #[test]
     fn dda_hits_horizontal_and_vertical_blocks_and_checks_headroom() {
-        // Looking along +Z toward a stone block at (0, 64, 10) with air above.
         let hit = raycast_etherwarp([0.5, 64.5, 0.5], 0.0, 0.0, 57.0, |pos| {
             if pos == [0, 64, 10] {
                 BlockKind::ValidSolid
@@ -196,7 +190,6 @@ mod tests {
             })
         );
 
-        // Headroom blocked at (0, 66, 10) => invalid.
         let blocked = raycast_etherwarp([0.5, 64.5, 0.5], 0.0, 0.0, 57.0, |pos| {
             if pos == [0, 64, 10] || pos == [0, 66, 10] {
                 BlockKind::ValidSolid
@@ -212,7 +205,6 @@ mod tests {
             })
         );
 
-        // Looking straight down hits floor at (0, 60, 0).
         let down = raycast_etherwarp([0.5, 65.5, 0.5], 0.0, 90.0, 57.0, |pos| {
             if pos[1] <= 60 {
                 BlockKind::ValidSolid
@@ -228,7 +220,6 @@ mod tests {
             })
         );
 
-        // Out of range => None.
         let miss = raycast_etherwarp([0.5, 64.5, 0.5], 0.0, 0.0, 5.0, |pos| {
             if pos == [0, 64, 10] {
                 BlockKind::ValidSolid

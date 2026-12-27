@@ -1,5 +1,3 @@
-//! #27 Item List — clean native Rust searchable SkyBlock item icon grid, calculator & tooltips.
-
 use crate::core::json::parse_json;
 use crate::core::prices::PriceStore;
 use crate::core::text::{format_coins_commas, short_format_coins, strip_control_codes};
@@ -20,8 +18,6 @@ const PET_TIERS: &[&str] = &[
     "MYTHIC",
 ];
 
-/// Evaluate simple arithmetic expressions with `+`, `-`, `*`, `/`, parentheses,
-/// and SkyBlock numeric suffixes (`k`, `m`, `b`).
 pub fn eval_calculator(input: &str) -> Option<f64> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -384,8 +380,6 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-/// Build the base64-encoded Mojang textures property value for a skull texture hash
-/// (or pass through a raw payload prefixed with `"b64:"`).
 pub fn build_skull_texture_b64(hash: &str) -> String {
     if let Some(raw) = hash.strip_prefix("b64:") {
         return raw.to_owned();
@@ -403,7 +397,6 @@ fn splitmix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// Deterministic 128-bit UUID packed as 4 big-endian `i32`s for `minecraft:profile.id`.
 pub fn deterministic_uuid_ints(seed: &str) -> [i32; 4] {
     let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
     let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
@@ -423,7 +416,6 @@ pub fn deterministic_uuid_ints(seed: &str) -> [i32; 4] {
     ]
 }
 
-// Search grammar adapted from Roughly Enough Items (shedaniel, MIT License).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SearchField {
     Text,

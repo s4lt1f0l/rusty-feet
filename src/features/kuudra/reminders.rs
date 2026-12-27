@@ -1,5 +1,3 @@
-//! #11 Kuudra Reminders — 2nd supply safespot, Hollow swap, build pile, eaten timer, stomach HP.
-
 use crate::core::text::clean_hypixel_text;
 use crate::features::kuudra::state::KuudraPhase;
 
@@ -466,7 +464,6 @@ mod tests {
     #[test]
     fn hollow_swap_eaten_timer_and_stomach_hp() {
         let mut st = KuudraRemindersState::default();
-        // Skipped when already wearing 4 Hollow pieces.
         assert!(!st.on_chat("Player recovered a supply! (6/6)", Some("Me"), true, 1_000, 4, true, true));
         assert!(st.active_callout(1_100).is_none());
 
@@ -474,7 +471,6 @@ mod tests {
         assert!(st.on_chat("Player recovered a supply! (6/6)", Some("Me"), true, 1_000, 2, true, true));
         assert!(st.active_callout(1_100).is_some());
 
-        // Eaten timer arms on Ballista Ready, triggers on blindness rising edge.
         st.on_chat("[NPC] Elle: The Ballista is finally ready!", Some("Me"), true, 2_000, 4, true, true);
         st.on_tick([0.0, 75.0, 0.0], true, 2_050, 3.0, 60.0, true);
         assert_eq!(st.eaten_hud_text(), Some("Eaten In ✈ 9".into()));

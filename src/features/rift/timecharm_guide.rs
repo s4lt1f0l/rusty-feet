@@ -1,5 +1,3 @@
-//! #29 Timecharm Guide — 8 Rift Timecharms tracker, Barry answers, Effigies & checklist panel.
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use crate::core::location::Island;
 use crate::core::repo::parse_sh_vec;
@@ -185,7 +183,6 @@ const BARRY_ANSWERS: &[&str] = &[
     "32,000",
 ];
 
-/// Return the single matching Barry protestor answer inside a chat prompt line.
 pub fn solve_barry_answer(raw: &str) -> Option<&'static str> {
     let clean = clean_hypixel_text(raw);
     if !clean.contains("Select an option:") && !clean.contains("Select the appropriate Barry rhetoric:") {
@@ -204,7 +201,6 @@ pub fn solve_barry_answer(raw: &str) -> Option<&'static str> {
     found
 }
 
-/// Parse Blood Effigies standing indices from a formatted scoreboard line containing `⧯`.
 pub fn standing_effigies(raw_line: &str) -> Vec<usize> {
     let mut result = Vec::new();
     let mut idx = 0;

@@ -1,7 +1,7 @@
 # Feet-Horizon — Project Memory
 
 - **Current Version:** `0.1.0` (Phase 1A **done**; Phases 1B–6 **coded, tests + portable build pass**, **not yet native-built/tested in game**)
-- **Porting Plan:** [PORT_PLAN.md](PORT_PLAN.md) · **Port Ledger:** [PORT.md](PORT.md) (all 36 modules tracked; **2 done, 34 coded, 0 planned** — 9 under `Category::Kuudra`)
+- **Porting Plan:** [PORT_PLAN.md](PORT_PLAN.md) · **Port Ledger:** [PORT.md](PORT.md) (all 38 modules tracked; **2 done, 36 coded, 0 planned** — 9 under `Category::Kuudra`, 15 under `Category::SkyBlock`)
 - **Strategy:** **Option A — 100% Portable** (`horizon-mod-api` only, zero `[[native.mixin]]` unless approved; Phases 1 → 6 in order; 1 commit + push per phase to `origin main`).
 - **Pinned Horizon Build:** `nightly-2026-12-25-0342a42` (MC `26.4.1`, commit `0342a42bd8279d6d5ba4b06ef6f3271b797f5667`, mixins `4b21053b491513f3991272cca1898e39889de06c`)
 - **Upstream Fabric Repo:** `C:\Users\Admin\Documents\Projects\Feet` (`0.41.0`, untouched)
@@ -45,11 +45,16 @@ Ported per [spec](docs/superpowers/specs/2026-12-27-kuudra-suite-design.md) and 
 - **Slice 5 — `#35 KuudraTrackers` (`coded`):** `trackers.rs` (split PBs `feet/kuudra-splits-pb.json`, profit tracker `feet/kuudra-profit.json` hooked into Croesus, 60-cap chest counter `feet/kuudra-chests.json` with tab sync & party reminder, phase notifications), 4 HUDs, `/feet kuudra pb|chests|profit reset`.
 - **Slice 6 — `#36 KuudraQol` (`coded`):** `qol.rs` (shop cleaner via `set_screen_slot`, opt-in 1-press shop keybinds & middle-click shop via `MenuClick::Pickup`, phase-gated input blockers for Pickobulus, Atomsplit, Boss Jump **always yielding on Danger Zone**, Lava Teleport, Menu Slot via `MenuSlotKind::Player`, Cannon Auto Close via `close_screen`, cannon hitboxes, boss bar/title/explosion hiders, armor-stand name-tag hider, local Shitter List `feet/kuudra-shitter-list.json` + PF lore highlight + optional auto-kick, Kuudra Auto Requeue), `/feet kuudra shitter`.
 
-## Verification Results (Kuudra Suite Complete)
+## ProtectItem & SlotLocking (`coded`, default off)
 
-- `cargo test`: **135/135 passed** (0 failed, 0 doc-tests)
-- `cargo clippy --all-targets -- -D warnings`: **0 warnings, 0 errors** in `feet` (1 upstream warning in `horizon-simd`)
-- `cargo horizon-mod check --uses`: **passed** (**997 API items, 38 hooks**, **`Nightly compatibility: portable`**)
+- **`#37 ProtectItem`** ([protect_item.rs](src/features/skyblock/protect_item.rs)): Noamm-compatible `feet/protected-items.json` (`{"uuids":[...],"ids":[...]}`), `/feet protect [id [ID]|list|clear]`, blocks dropping (`Q` / outside click) and moving in dangerous menus (Salvage, Trade, You, Auction, Sell, Merchant, Shop, Buyer, Trash, Personal Deletor, Museum), `§6[Protected]` tooltip badge, and rate-limited bass alert. User's 8 protected UUIDs imported directly into `%APPDATA%\horizon\config\feet\protected-items.json` (not in repo).
+- **`#38 SlotLocking`** ([slot_locking.rs](src/features/skyblock/slot_locking.rs)): `feet/slot-locks.json`, hover + tap `L` to lock/unlock player slots (`0..=35`), hold `L` + drag/click to bind/unbind hotbar (`0..=8`) ↔ inventory (`9..=35`) 1-to-1 pairs, shift+left-click swaps via `MenuClick::Swap` + `SwapWith::Hotbar`, blocks clicking/dropping/hotbar-swapping locked slots, amber lock border + `"L"` label and cyan binding border/lines.
+
+## Verification Results (ProtectItem & SlotLocking)
+
+- `cargo test`: **149/149 passed** (0 failed, 0 doc-tests, including `comment_ratchet_holds`)
+- `cargo clippy --all-targets -- -D warnings`: **0 warnings, 0 errors**
+- `cargo horizon-mod check --uses`: **passed** (**1031 API items, 39 hooks**, **`Nightly compatibility: portable`**)
 - `cargo horizon-mod build`: **built** (`target/horizon-mod/feet.hmod`, **`Nightly compatibility: portable`**; upstream Windows MSVC self-check error only)
 - `horizon-launcher native-build`: **not run** (awaiting explicit user approval per `AGENTS.md`).
 

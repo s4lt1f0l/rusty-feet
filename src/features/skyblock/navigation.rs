@@ -1,5 +1,3 @@
-//! #14 Navigation — SkyHanni island graph pathfinding (`IslandGraphs.kt`, `Graph.kt`, `GraphUtils.kt`).
-
 use crate::core::json::JsonValue;
 use crate::core::location::Island;
 use crate::core::repo::parse_sh_vec;
@@ -235,7 +233,6 @@ impl Graph {
         Some((rev, total))
     }
 
-    /// Nearest-neighbor + 2-opt multi-target ordering over graph node indices.
     pub fn route_multi(&self, player_pos: [f64; 3], targets: &[usize]) -> Vec<usize> {
         if targets.len() <= 1 {
             return targets.to_vec();
@@ -265,7 +262,6 @@ impl Graph {
             cur = next;
         }
 
-        // 2-opt improvement pass.
         if route.len() >= 3 {
             let mut improved = true;
             let mut iter = 0;
@@ -362,8 +358,6 @@ pub fn island_graph_name(island: Island, sidebar_lines: &[String]) -> Option<&'s
     }
 }
 
-/// Parse plain (`10 64 -20`), comma-separated (`10,64,-20`), labeled (`x: 10, y: 64, z: -20`),
-/// or chat-prefixed coordinates into `[f64; 3]`.
 pub fn parse_coords(input: &str) -> Option<[f64; 3]> {
     let clean = strip_control_codes(input);
     let body = if let Some((_, after)) = clean.split_once(": ") {
@@ -602,7 +596,6 @@ impl NavigationState {
         self.path = pts;
     }
 
-    /// Update navigation progress on tick; returns `Some(reached_label)` on arrival.
     pub fn on_tick(&mut self, player_pos: [f64; 3]) -> Option<String> {
         let target = self.target?;
         if dist_sq(player_pos, target) < TARGET_REACHED_DIST_SQ {

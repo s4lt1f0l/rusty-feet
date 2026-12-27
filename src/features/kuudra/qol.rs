@@ -1,8 +1,3 @@
-//! `KuudraQol` — Shop cleaner / useless perks blocker, Shop keybinds & middle-click shortcut,
-//! phase-gated local input blockers (Pickobulus, Atomsplit, Boss Jump yielding on Danger Zone,
-//! Lava Teleport, Menu Slot, Cannon Auto Close), visual hiders, local Shitter List & PF checks,
-//! and Kuudra Auto Requeue.
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use crate::core::text::clean_hypixel_text;
 use crate::features::kuudra::state::{KuudraPhase, KuudraTier};
@@ -43,7 +38,6 @@ pub fn should_block_atomsplit(in_kuudra: bool, phase: KuudraPhase, held_id: Opti
     held_id == Some("ATOMSPLIT_KATANA")
 }
 
-/// Blocks accidental jumps during Kuudra Boss P4/P5, **always yielding** when in a JUMP! Danger Zone.
 pub fn should_block_boss_jump(in_kuudra: bool, phase: KuudraPhase, in_danger_zone: bool) -> bool {
     if !in_kuudra || in_danger_zone {
         return false;
@@ -250,7 +244,6 @@ mod tests {
         assert!(!should_block_atomsplit(true, KuudraPhase::Supplies, Some("ATOMSPLIT_KATANA")));
         assert!(should_block_atomsplit(true, KuudraPhase::BossP5, Some("ATOMSPLIT_KATANA")));
 
-        // Boss jump blocker MUST yield during JUMP! Danger Zone!
         assert!(!should_block_boss_jump(false, KuudraPhase::BossP5, false));
         assert!(!should_block_boss_jump(true, KuudraPhase::Supplies, false));
         assert!(should_block_boss_jump(true, KuudraPhase::BossP5, false));

@@ -1,5 +1,3 @@
-//! #18 Dance Room Helper — Mirrorverse Dance Room move queue & countdown (`DanceRoomHelper.kt`).
-
 use crate::core::json::JsonValue;
 
 pub fn in_dance_room(pos: [f64; 3]) -> bool {

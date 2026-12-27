@@ -1,5 +1,3 @@
-//! #20 Mirrorverse Parkour — depth-tested block markers & shortcuts (`ParkourCourse.kt`).
-
 use crate::core::json::JsonValue;
 use crate::core::render3d::Aabb;
 use crate::core::repo::parse_sh_vec;
@@ -141,7 +139,6 @@ impl ParkourCourse {
             }
         }
 
-        // Animated in-progress platform preview.
         if cur + look_ahead < self.locations.len() {
             let c0 = self.center(self.locations[cur]);
             let c1 = self.center(self.locations[cur + 1]);

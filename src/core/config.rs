@@ -1,5 +1,3 @@
-//! Versioned configuration schema, sanitization, and Horizon `ConfigFiles` persistence.
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use mod_api::{ConfigFiles, ConfigPath};
 
@@ -147,14 +145,27 @@ impl FeetConfig {
         }
     }
 
-    pub fn set_setting(&mut self, module_id: &str, key: &str, value: SettingValue) {
+    pub fn setting_text(&self, module_id: &str, key: &str, default: &str) -> String {
+        match self.setting(module_id, key) {
+            Some(SettingValue::Text(s)) => s.clone(),
+            _ => default.to_owned(),
+        }
+    }
+
+    pub fn set_setting_preserving_default(
+        &mut self,
+        module_id: &str,
+        default_enabled: bool,
+        key: &str,
+        value: SettingValue,
+    ) {
         let entry = match self.modules.iter_mut().find(|(m, _)| m == module_id) {
             Some((_, data)) => data,
             None => {
                 self.modules.push((
                     module_id.to_owned(),
                     ModuleConfigData {
-                        enabled: true,
+                        enabled: default_enabled,
                         settings: Vec::new(),
                     },
                 ));
@@ -366,11 +377,11 @@ mod tests {
     fn config_round_trips_modules_settings_and_huds() {
         let mut cfg = FeetConfig::default();
         cfg.set_module_enabled("click_gui", true);
-        cfg.set_setting("click_gui", "banner_hud", SettingValue::Bool(false));
-        cfg.set_setting("click_gui", "hud_scale", SettingValue::Number(1.4));
-        cfg.set_setting("click_gui", "theme_accent", SettingValue::Choice(2));
-        cfg.set_setting("click_gui", "accent_hex", SettingValue::Color(0xFF10_B981));
-        cfg.set_setting("click_gui", "note", SettingValue::Text("hello".into()));
+        cfg.set_setting_preserving_default("click_gui", true, "banner_hud", SettingValue::Bool(false));
+        cfg.set_setting_preserving_default("click_gui", true, "hud_scale", SettingValue::Number(1.4));
+        cfg.set_setting_preserving_default("click_gui", true, "theme_accent", SettingValue::Choice(2));
+        cfg.set_setting_preserving_default("click_gui", true, "accent_hex", SettingValue::Color(0xFF10_B981));
+        cfg.set_setting_preserving_default("click_gui", true, "note", SettingValue::Text("hello".into()));
         cfg.set_hud_pos(
             "feet_banner",
             HudPosition {
@@ -419,5 +430,32 @@ mod tests {
         assert!((h.rx - 0.0).abs() < 1e-6);
         assert!((h.ry - 1.0).abs() < 1e-6);
         assert!((h.scale - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn setting_text_and_preserving_default_enabled() {
+        let mut cfg = FeetConfig::default();
+        assert_eq!(
+            cfg.setting_text("slot_locking", "lock_key", "key.keyboard.l"),
+            "key.keyboard.l"
+        );
+        cfg.set_setting_preserving_default(
+            "slot_locking",
+            false,
+            "lock_key",
+            SettingValue::Text("key.keyboard.k".to_owned()),
+        );
+        assert!(!cfg.module_enabled("slot_locking", false));
+        assert_eq!(
+            cfg.setting_text("slot_locking", "lock_key", "key.keyboard.l"),
+            "key.keyboard.k"
+        );
+        let parsed = parse_json(&to_json_string(&cfg.to_json())).expect("valid json");
+        let loaded = FeetConfig::from_json(&parsed);
+        assert!(!loaded.module_enabled("slot_locking", false));
+        assert_eq!(
+            loaded.setting_text("slot_locking", "lock_key", "key.keyboard.l"),
+            "key.keyboard.k"
+        );
     }
 }

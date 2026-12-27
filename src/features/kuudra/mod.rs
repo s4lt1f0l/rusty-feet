@@ -10,8 +10,24 @@ pub mod supplies;
 pub mod trackers;
 pub mod waypoints_data;
 
-use crate::features::kuudra::supplies::{GiantEntity, SupplyCrate};
+use crate::core::text::clean_hypixel_text;
+use crate::features::kuudra::build::LiveBuildPile;
+use crate::features::kuudra::supplies::{CrateZombie, GiantEntity, SupplyCrate};
 use mod_api::{ClientHost, EquipmentSlot, ItemStack};
+
+const SUPPLY_CRATE_OFFSET: f64 = 3.7;
+const SUPPLY_ANGLE_OFFSET_DEG: f64 = 130.0;
+const SUPPLY_CRATE_Y: f64 = 75.0;
+const SUPPLY_GIANT_MAX_Y: f64 = 67.0;
+
+pub fn supply_pos_from_giant(giant_x: f64, giant_z: f64, yaw_deg: f32) -> [f64; 3] {
+    let angle = (f64::from(yaw_deg) + SUPPLY_ANGLE_OFFSET_DEG).to_radians();
+    [
+        giant_x + SUPPLY_CRATE_OFFSET * angle.cos(),
+        SUPPLY_CRATE_Y,
+        giant_z + SUPPLY_CRATE_OFFSET * angle.sin(),
+    ]
+}
 
 pub struct KuudraEntityInfo {
     pub id: u32,
@@ -25,13 +41,6 @@ pub struct ArrowEntityInfo {
     pub pos: [f64; 3],
 }
 
-#[allow(dead_code)]
-pub struct KuudraArmorStandInfo {
-    pub id: u32,
-    pub pos: [f64; 3],
-    pub name: String,
-}
-
 #[derive(Default)]
 pub struct KuudraWorldSnapshot {
     pub kuudra: Option<KuudraEntityInfo>,
@@ -40,7 +49,10 @@ pub struct KuudraWorldSnapshot {
     pub player_positions: Vec<(u32, String, [f64; 3])>,
     pub giants: Vec<GiantEntity>,
     pub crates: Vec<SupplyCrate>,
-    pub armor_stands: Vec<KuudraArmorStandInfo>,
+    pub crate_zombies: Vec<CrateZombie>,
+    pub supply_stands: Vec<[f64; 3]>,
+    pub completed_pile_stands: Vec<[f64; 3]>,
+    pub build_piles: Vec<LiveBuildPile>,
     pub tentacles: Vec<[f64; 3]>,
     pub cannons: Vec<[[f64; 3]; 2]>,
     pub elle_pos: Option<[f64; 3]>,
@@ -75,8 +87,12 @@ pub fn scan_kuudra_world(host: &dyn ClientHost, player_pos: [f64; 3]) -> KuudraW
         };
         let kind_id = kind.id(host);
         if kind_id == "minecraft:magma_cube" {
-            if let Some(ls) = host.client_living_snapshot(entity)
-                && ls.max_health.is_some_and(|m| m >= 99_999.0)
+            let max_health = host
+                .client_living_snapshot(entity)
+                .and_then(|ls| ls.max_health);
+            let is_kuudra = max_health.is_some_and(|m| m >= 99_999.0);
+            if is_kuudra
+                && let Some(ls) = host.client_living_snapshot(entity)
                 && let (Some(pos), Some(bbox)) = (entity.position(host), entity.bounding_box(host))
             {
                 let h = ls.health.unwrap_or(0.0);
@@ -87,17 +103,27 @@ pub fn scan_kuudra_world(host: &dyn ClientHost, player_pos: [f64; 3]) -> KuudraW
                         bbox,
                         health: h,
                     });
-                } else {
-                    snap.tentacles.push(pos);
                 }
-            } else if let Some(pos) = entity.position(host)
-                && let Some(ls) = host.client_living_snapshot(entity)
-                && ls.max_health.is_some_and(|m| m >= 200.0)
+            } else if !is_kuudra
+                && host
+                    .client_entity_flags(entity)
+                    .is_some_and(|f| f.invisible)
+                && entity
+                    .custom_name(host)
+                    .ok()
+                    .flatten()
+                    .and_then(|t| host.text_string(&t).ok())
+                    .is_none_or(|s| s.trim().is_empty())
+                && let Some(pos) = entity.position(host)
             {
                 snap.tentacles.push(pos);
             }
         } else if kind_id == "minecraft:giant" {
-            if let (Some(pos), Some(bbox)) = (entity.position(host), entity.bounding_box(host)) {
+            if let (Some(pos), Some(bbox)) = (entity.position(host), entity.bounding_box(host))
+                && pos[1] < SUPPLY_GIANT_MAX_Y
+            {
+                let yaw = entity.rotation(host).map(|r| r[0]).unwrap_or(0.0);
+                let crate_pos = supply_pos_from_giant(pos[0], pos[2], yaw);
                 snap.giants.push(GiantEntity {
                     id: entity.id(),
                     pos,
@@ -105,38 +131,53 @@ pub fn scan_kuudra_world(host: &dyn ClientHost, player_pos: [f64; 3]) -> KuudraW
                 });
                 snap.crates.push(SupplyCrate {
                     id: entity.id(),
-                    pos: [pos[0], pos[1] + 2.0, pos[2]],
+                    pos: crate_pos,
                     carried: true,
+                });
+            }
+        } else if kind_id == "minecraft:zombie" {
+            if let (Some(pos), Some(bbox)) = (entity.position(host), entity.bounding_box(host)) {
+                snap.crate_zombies.push(CrateZombie {
+                    id: entity.id(),
+                    pos,
+                    bbox,
                 });
             }
         } else if kind_id == "minecraft:armor_stand" {
             if let Some(pos) = entity.position(host) {
-                let name = entity
+                let raw_name = entity
                     .custom_name(host)
                     .ok()
                     .flatten()
                     .and_then(|t| host.text_string(&t).ok())
                     .unwrap_or_default();
-                let lower = name.to_ascii_lowercase();
-                if lower.contains("elle") {
+                if raw_name.is_empty() {
+                    continue;
+                }
+                let clean = clean_hypixel_text(&raw_name);
+                let upper = clean.to_ascii_uppercase();
+                if upper == "ELLE" || upper == "[NPC] ELLE" {
                     snap.elle_pos = Some(pos);
-                } else if lower.contains("supply") && !lower.contains("recovered") {
-                    snap.crates.push(SupplyCrate {
-                        id: entity.id(),
+                } else if upper == "SUPPLIES"
+                    || upper.contains("CLICK TO PICK UP")
+                    || upper.contains("HOOK CLOSER")
+                {
+                    snap.supply_stands.push(pos);
+                } else if upper.contains("SUPPLIES RECEIVED") {
+                    snap.completed_pile_stands.push(pos);
+                } else if upper.contains("PROGRESS:")
+                    && upper.contains('%')
+                    && let Some(pct) = build::parse_build_pct(&clean)
+                {
+                    snap.build_piles.push(LiveBuildPile {
                         pos,
-                        carried: false,
+                        label: clean,
+                        pct,
                     });
-                } else if lower.contains("cannon")
+                } else if upper.contains("CANNON")
                     && let Some(bbox) = entity.bounding_box(host)
                 {
                     snap.cannons.push(bbox);
-                }
-                if !name.is_empty() {
-                    snap.armor_stands.push(KuudraArmorStandInfo {
-                        id: entity.id(),
-                        pos,
-                        name,
-                    });
                 }
             }
         } else if kind_id.contains("arrow") {
@@ -160,4 +201,21 @@ pub fn scan_kuudra_world(host: &dyn ClientHost, player_pos: [f64; 3]) -> KuudraW
     }
 
     snap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn supply_pos_offsets_by_giant_yaw_and_matches_skull_items() {
+        let p0 = supply_pos_from_giant(-100.0, -100.0, -130.0);
+        assert!((p0[0] - (-96.3)).abs() < 1e-6);
+        assert!((p0[1] - 75.0).abs() < 1e-6);
+        assert!((p0[2] - (-100.0)).abs() < 1e-6);
+
+        let p90 = supply_pos_from_giant(-100.0, -100.0, -40.0);
+        assert!((p90[0] - (-100.0)).abs() < 1e-6);
+        assert!((p90[2] - (-96.3)).abs() < 1e-6);
+    }
 }

@@ -1,5 +1,3 @@
-//! #15 Corpse Pathfinder — 3D voxel A*/Dijkstra + Held-Karp TSP (`VoxelPathfinder.kt`).
-
 use crate::core::json::JsonValue;
 use crate::core::repo::parse_sh_vec;
 use crate::core::text::clean_hypixel_text;
@@ -814,11 +812,9 @@ mod tests {
             if y < 64 { SOLID } else { PASSABLE }
         });
         let tour = solve_tour(&grid, [0, 64, 0], &[(2, [10, 64, 0]), (1, [6, 64, 0])], 20_000);
-        // Should visit closer spot 1 before farther spot 2.
         assert_eq!(tour.ordered_ids, vec![1, 2]);
         assert_eq!(tour.segments.len(), 2);
 
-        // Step-up 1 block + drop test.
         let step_grid = VoxelGrid::from_sampler(&[[0, 64, 0], [3, 65, 0]], 2, 3, 4, |[x, y, _]| {
             if (x >= 2 && y <= 64) || y < 64 {
                 SOLID
@@ -829,7 +825,6 @@ mod tests {
         let step_tour = solve_tour(&step_grid, [0, 64, 0], &[(7, [3, 65, 0])], 5_000);
         assert_eq!(step_tour.ordered_ids, vec![7]);
 
-        // Ladder climb test.
         let ladder_grid = VoxelGrid::from_sampler(&[[0, 64, 0], [0, 67, 0]], 2, 2, 3, |[x, y, z]| {
             if y < 64 {
                 SOLID

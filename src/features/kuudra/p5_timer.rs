@@ -1,5 +1,3 @@
-//! #10 Kuudra P5 Timer — lair countdown, terracotta danger zone, and Solo DPS tracker.
-
 use crate::core::text::clean_hypixel_text;
 use crate::features::kuudra::state::PartyChatOutbox;
 use std::collections::{HashMap, HashSet};
@@ -170,7 +168,6 @@ pub struct P5TimerState {
     in_lair: bool,
     danger_blocks: HashMap<[i32; 3], (usize, i64)>,
     was_in_danger: bool,
-    // Solo DPS state
     team: HashSet<String>,
     dead: HashSet<String>,
     disconnected: HashSet<String>,
@@ -554,7 +551,6 @@ mod tests {
         st.on_boss_bar_progress(0.25, 1_050, true);
         assert!(st.countdown_text(1_050).expect("bar").contains("(est.)"));
 
-        // Drop teleport beats bar estimate.
         st.on_player_pos([0.0, 75.0, 0.0], 1_100, true);
         st.on_tick(1_150);
         st.on_player_pos([0.0, 23.0, 0.0], 1_150, true);
@@ -562,7 +558,6 @@ mod tests {
         assert!(text.contains("P5 in 5.00s"));
         assert!(!text.contains("(est.)"));
 
-        // Cancel within 40 ticks.
         st.on_boss_bar_progress(0.20, 1_200, true);
         assert!(st.countdown_text(1_200).is_none());
     }
@@ -587,7 +582,6 @@ mod tests {
         st.on_chat(RUN_START, Some("Me"), true);
         st.on_chat(FINAL_STAGE, Some("Me"), true);
         st.on_chat("Bob was FINAL KILLED by Kuudra!", Some("Me"), true);
-        // Enter lair so solo clock anchors on steady HP.
         st.on_player_pos([0.0, 70.0, 0.0], 900, true);
         st.on_player_pos([0.0, 6.0, 0.0], 950, true);
         st.track_solo(&["Me".into()], Some("Me"), Some((1, 25_000.0)), 1_000);

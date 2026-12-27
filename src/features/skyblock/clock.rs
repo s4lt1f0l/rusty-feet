@@ -1,5 +1,3 @@
-//! #2 Clock — prepends receive timestamp to incoming chat messages.
-
 use mod_api::Text;
 use mod_api::text::TextStyle;
 

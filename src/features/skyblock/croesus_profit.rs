@@ -1,5 +1,3 @@
-//! #24 Croesus Profit — reward chest profit preview, best-slot highlight & big profit alerts.
-
 use crate::core::prices::PriceStore;
 use crate::core::text::{clean_hypixel_text, roman_to_u32, short_format_coins};
 use std::collections::HashSet;
@@ -188,7 +186,6 @@ where
     if plain.is_empty() {
         return None;
     }
-    // "<Type> Essence x<N>"
     if let Some((left, amt_raw)) = plain.rsplit_once(" x")
         && let Some(etype) = left.strip_suffix(" Essence")
         && let Ok(amount) = amt_raw.replace(',', "").parse::<u32>()
@@ -199,7 +196,6 @@ where
             name: format!("{etype} Essence"),
         });
     }
-    // "Enchanted Book (<Name> <Roman>)"
     if let Some(inner) = plain
         .strip_prefix("Enchanted Book (")
         .and_then(|s| s.strip_suffix(')'))
@@ -226,7 +222,6 @@ where
             name: plain,
         });
     }
-    // "<Name> Shard [x<N>]"
     if let Some(shard_part) = plain.strip_suffix(" Shard") {
         let id = format!(
             "SHARD_{}",
@@ -685,7 +680,6 @@ mod tests {
         let mut st = CroesusProfitState::default();
         assert!(st.update("Catacombs - Floor VII".into(), vec![bedrock.clone()], true, true, 20.0, 50_000));
         assert_eq!(st.best_slot.map(|(i, _)| i), Some(12));
-        // Duplicate within same screen does not re-trigger.
         assert!(!st.update("Catacombs - Floor VII".into(), vec![bedrock], true, true, 20.0, 51_000));
     }
 }

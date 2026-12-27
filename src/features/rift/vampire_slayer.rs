@@ -1,5 +1,3 @@
-//! #21 Vampire Slayer — STEAK!/TWINCLAWS alerts, boss/ichor/spring highlights, sound dedup.
-
 use crate::core::render3d::Aabb;
 use crate::core::text::clean_hypixel_text;
 
@@ -147,14 +145,11 @@ mod tests {
         };
         assert!(st.update_scan(Some((1, bb, true)), false, vec![], 1_000, c0));
         assert_eq!(st.active_callout(1_200).map(|c| c.0), Some("STEAK!"));
-        // Repeating steak state does not re-trigger.
         assert!(!st.update_scan(Some((1, bb, true)), false, vec![], 1_100, c0));
 
-        // Twinclaws with 200ms delay.
         assert!(!st.update_scan(Some((1, bb, false)), true, vec![], 2_000, c200));
         assert!(st.update_scan(Some((1, bb, false)), false, vec![], 2_200, c200));
         assert_eq!(st.active_callout(2_300).map(|c| c.0), Some("TWINCLAWS!"));
-        // Within 5s cooldown -> ignored.
         assert!(!st.update_scan(Some((1, bb, false)), true, vec![], 4_000, c0));
     }
 }

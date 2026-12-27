@@ -1,6 +1,3 @@
-//! #28 Dye Preview — standalone armor dye preview screen (`DyePreview.kt`).
-//! Dye colors source: meowdding-repo skyocean/dyes.json (MIT License).
-
 use crate::core::hud::point_in_rect;
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use mod_api::{ConfigFiles, ConfigPath};

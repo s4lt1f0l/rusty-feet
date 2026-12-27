@@ -1,5 +1,3 @@
-//! Client session snapshot model, Hypixel Mod API payload decoder, and TPS/ping metrics.
-
 const MAX_MC_STRING_BYTES: usize = 32_767;
 const SAMPLE_HISTORY: usize = 20;
 
@@ -9,7 +7,6 @@ pub struct BossBarSnapshot {
     pub progress: f32,
 }
 
-/// Decoded snapshot of client HUD/session state mirrored from `ClientSession`.
 #[derive(Debug, Clone, Default)]
 pub struct SessionSnapshot {
     pub connected: bool,
@@ -47,7 +44,6 @@ impl SessionSnapshot {
     }
 }
 
-/// Decoded Hypixel Mod API v1 `hypixel:location` / `hyevent:location` payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HypixelLocationPayload {
     pub server_name: String,
@@ -57,7 +53,6 @@ pub struct HypixelLocationPayload {
     pub map: Option<String>,
 }
 
-/// Decode a standard Minecraft VarInt (at most 5 bytes).
 pub fn decode_varint(buf: &[u8]) -> Option<(i32, usize)> {
     let mut num = 0u32;
     let mut shift = 0u32;
@@ -77,7 +72,6 @@ pub fn decode_varint(buf: &[u8]) -> Option<(i32, usize)> {
     None
 }
 
-/// Decode a length-prefixed UTF-8 Minecraft protocol string.
 pub fn decode_mc_string(buf: &[u8]) -> Option<(&str, usize)> {
     let (len_i32, varint_len) = decode_varint(buf)?;
     let len = usize::try_from(len_i32).ok()?;
@@ -102,7 +96,6 @@ fn decode_optional_mc_string(buf: &[u8]) -> Option<(Option<String>, usize)> {
     Some((Some(s.to_owned()), 1 + consumed))
 }
 
-/// Decode a Hypixel Mod API `hypixel:location` / `hyevent:location` custom payload.
 pub fn decode_hypixel_location(data: &[u8]) -> Option<HypixelLocationPayload> {
     let (server_name, mut offset) = decode_mc_string(data)?;
     let server_name = server_name.to_owned();
@@ -124,7 +117,6 @@ pub fn decode_hypixel_location(data: &[u8]) -> Option<HypixelLocationPayload> {
     })
 }
 
-/// Rolling TPS and ping metrics ported from `ServerUtils.kt`.
 #[derive(Debug, Clone)]
 pub struct ServerMetrics {
     last_time_packet_ms: Option<u64>,
@@ -329,7 +321,6 @@ mod tests {
             })
         );
 
-        // Invalid optional bool tag and truncated payload.
         assert_eq!(decode_hypixel_location(&[0x01, b'a', 0x02]), None);
         assert_eq!(decode_hypixel_location(&full[..full.len() - 2]), None);
     }
@@ -340,8 +331,8 @@ mod tests {
         assert!((m.average_tps() - 20.0).abs() < 0.01);
 
         m.on_time_packet(1_000);
-        m.on_time_packet(2_000); // ~20 TPS (clamped)
-        m.on_time_packet(4_000); // ~10 TPS
+        m.on_time_packet(2_000);
+        m.on_time_packet(4_000);
         assert!(m.max_tps() > 19.9);
         assert!((m.min_tps() - 10.0).abs() < 0.1);
         assert!((m.average_tps() - 15.0).abs() < 0.2);

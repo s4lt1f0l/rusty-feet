@@ -1,5 +1,3 @@
-//! #22 Armor HUD — worn armor icons and durability display (`ArmorHud.kt`).
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DurabilityMode {
     Percent,

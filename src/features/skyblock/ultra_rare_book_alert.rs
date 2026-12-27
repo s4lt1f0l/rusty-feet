@@ -1,5 +1,3 @@
-//! #6 Ultra Rare Book Alert — Superpairs ULTRA-RARE book/item detection.
-
 use crate::core::text::clean_hypixel_text;
 use std::collections::HashSet;
 

@@ -1,5 +1,3 @@
-//! Pure 3D geometry builders and thin `WorldDrawContext` helpers ported from `RenderUtils.kt`.
-
 use mod_api::{DrawError, WorldBeam, WorldDepth, WorldDrawContext, WorldLine, WorldQuad, WorldText};
 use std::f64::consts::TAU;
 
@@ -94,17 +92,11 @@ pub fn box_face_quads(aabb: Aabb) -> [[[f64; 3]; 4]; 6] {
     let [x0, y0, z0] = aabb.min;
     let [x1, y1, z1] = aabb.max;
     [
-        // -X
         [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]],
-        // +X
         [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
-        // -Z
         [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]],
-        // +Z
         [[x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [x0, y0, z1]],
-        // -Y
         [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]],
-        // +Y
         [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]],
     ]
 }
@@ -247,6 +239,57 @@ pub struct CylinderSpec {
     pub segments: usize,
 }
 
+pub fn ring_segments(
+    center: [f64; 3],
+    radius: f64,
+    segments: usize,
+) -> Vec<([f64; 3], [f64; 3])> {
+    if !radius.is_finite() || radius <= 0.0 {
+        return Vec::new();
+    }
+    let segs = segments.clamp(3, 128);
+    let step = TAU / segs as f64;
+    let mut out = Vec::with_capacity(segs);
+    for i in 0..segs {
+        let a1 = i as f64 * step;
+        let a2 = (i + 1) as f64 * step;
+        out.push((
+            [
+                center[0] + radius * a1.cos(),
+                center[1],
+                center[2] + radius * a1.sin(),
+            ],
+            [
+                center[0] + radius * a2.cos(),
+                center[1],
+                center[2] + radius * a2.sin(),
+            ],
+        ));
+    }
+    out
+}
+
+#[allow(dead_code)]
+pub fn draw_ring(
+    draw: &mut dyn WorldDrawContext,
+    center: [f64; 3],
+    radius: f64,
+    segments: usize,
+    color: u32,
+    width: f32,
+    depth: WorldDepth,
+) -> Result<(), DrawError> {
+    let segs = ring_segments(center, radius, segments);
+    if segs.is_empty() {
+        return Ok(());
+    }
+    let lines: Vec<WorldLine> = segs
+        .into_iter()
+        .map(|(from, to)| WorldLine::new(from, to, color, width, depth))
+        .collect();
+    draw.lines(&lines)
+}
+
 #[allow(dead_code)]
 pub fn draw_cylinder(
     draw: &mut dyn WorldDrawContext,
@@ -288,5 +331,9 @@ mod tests {
         assert!(cylinder_segments([0.0, 0.0, 0.0], 0.0, 1.0, 8).is_empty());
         assert!(cylinder_segments([0.0, 0.0, 0.0], f64::NAN, 1.0, 8).is_empty());
         assert_eq!(multiply_alpha(0xFF11_2233, 0.5), 0x8011_2233);
+        assert_eq!(ring_segments([0.0, 1.0, 0.0], 12.0, 48).len(), 48);
+        assert_eq!(ring_segments([0.0, 1.0, 0.0], 12.0, 1).len(), 3);
+        assert!(ring_segments([0.0, 1.0, 0.0], 0.0, 16).is_empty());
+        assert!(ring_segments([0.0, 1.0, 0.0], f64::NAN, 16).is_empty());
     }
 }

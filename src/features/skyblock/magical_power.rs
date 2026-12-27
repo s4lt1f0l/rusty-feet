@@ -1,5 +1,3 @@
-//! #26 Magical Power — cheapest MP upgrades side panel (`MagicalPower.kt`).
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use crate::core::prices::PriceStore;
 use crate::core::text::{clean_hypixel_text, short_format_coins};
@@ -58,7 +56,6 @@ pub fn parse_accessory_bag_title(raw: &str) -> Option<(usize, usize)> {
     if !clean.contains("Accessory Bag") {
         return None;
     }
-    // Handles "(1/5) Accessory Bag", "Accessory Bag (1/5)", or plain "Accessory Bag".
     if let Some(open) = clean.find('(')
         && let Some(close) = clean[open..].find(')')
         && let Some((a, b)) = clean[open + 1..open + close].split_once('/')

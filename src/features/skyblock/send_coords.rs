@@ -1,5 +1,3 @@
-//! #4 Send Coords — explicit keybind sending looked-at block coordinates.
-
 const COOLDOWN_MS: u64 = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

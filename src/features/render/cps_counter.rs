@@ -1,5 +1,3 @@
-//! #3 CPS Counter — pure-Rust rolling 1 s left/right click tracker.
-
 use std::collections::VecDeque;
 
 const WINDOW_MS: u64 = 1_000;
@@ -132,7 +130,6 @@ mod tests {
         assert_eq!(cps.right.current(1_500), 1);
         assert_eq!(cps.left.max(), 3);
 
-        // Next active second: 1 click.
         cps.on_mouse_click(0, 2_500);
         assert_eq!(cps.left.current(2_500), 1);
         assert!((cps.left.average(3_600) - 2.0).abs() < 1e-6);

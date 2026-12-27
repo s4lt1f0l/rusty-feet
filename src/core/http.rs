@@ -1,8 +1,5 @@
-//! Bounded, deduplicated HTTP request queue for Horizon's async `http_get` API.
-
 use std::collections::{HashMap, VecDeque};
 
-/// Keep at most 6 concurrent requests (safely under Horizon's `MAX_PENDING_HTTP = 8`).
 pub const MAX_IN_FLIGHT: usize = 6;
 const MAX_QUEUED: usize = 64;
 
@@ -120,10 +117,8 @@ mod tests {
         assert_eq!(q.in_flight_count(), MAX_IN_FLIGHT);
         assert_eq!(q.pending_count(), 3);
 
-        // Dedup still applies to in-flight URLs.
         assert!(!q.enqueue("https://example.com/a", HttpPurpose::LowestBins));
 
-        // Refuse one and complete another.
         q.on_send_refused(ready[0].0);
         assert_eq!(q.on_response(ready[1].0), Some(HttpPurpose::Custom { tag: "0".into() }));
         assert_eq!(q.in_flight_count(), MAX_IN_FLIGHT - 2);

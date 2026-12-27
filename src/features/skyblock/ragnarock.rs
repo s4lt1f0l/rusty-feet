@@ -1,5 +1,3 @@
-//! #5 Ragnarock — cast/cancel detection and gained Strength alerts.
-
 use crate::core::text::clean_hypixel_text;
 
 pub const RAG_ID: &str = "RAGNAROCK_AXE";
@@ -335,7 +333,6 @@ mod tests {
         st.on_held_item(Some(RAG_ID), 610.0, 1_000);
         assert!(st.on_action_bar("§6CASTING IN 3s", true, 610.0, 1_100, &cfg).is_empty());
 
-        // Weapon swapped away before sound fires — cached strength should be used.
         let actions = st.on_sound(false, 0.0, 2_000, &cfg);
         assert!(actions.contains(&RagnarockAction::LocalChat(
             "Ragnarock: +915 Strength (610 x 1.5)".into()
@@ -346,7 +343,6 @@ mod tests {
         assert!(actions.contains(&RagnarockAction::PlayPling));
         assert_eq!(st.active_callout(2_500), Some(("Casted Rag", "+915 Strength", CAST_COLOR)));
 
-        // Within 10s dedup window.
         assert!(st.on_sound(true, 610.0, 5_000, &cfg).is_empty());
     }
 
@@ -362,9 +358,7 @@ mod tests {
             st.active_callout(1_600),
             Some(("Ragnarock Cancelled!", "", CANCEL_COLOR))
         );
-        // Dedup within 2s.
         assert!(st.on_chat("Ragnarock was cancelled because you got hit!", 2_000, &cfg).is_empty());
-        // Allowed after 2s.
         assert_eq!(
             st.on_chat("Ragnarock was cancelled!", 4_000, &cfg),
             vec![RagnarockAction::PlayPling]

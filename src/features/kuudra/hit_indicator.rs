@@ -1,5 +1,3 @@
-//! #12 Kuudra Hit Indicator — Ice Spray, Twilight Arrow Poison, Arrow Poisons HUD, and Last Breath hits.
-
 use crate::core::text::clean_hypixel_text;
 use crate::features::kuudra::state::PartyChatOutbox;
 use std::collections::HashMap;
@@ -540,7 +538,6 @@ impl HitIndicatorState {
             }
         }
 
-        // Match HP drops against recent arrow removals & open LB shots.
         let drops = std::mem::take(&mut self.hp_drops);
         let mut remaining_drops = Vec::new();
         for drop in drops {
@@ -696,7 +693,6 @@ mod tests {
         assert!(actions.iter().any(|a| matches!(a, HitIndicatorAction::PlaySound { .. })));
         assert_eq!(st.active_callout(1_100).map(|(t, _, _)| t), Some("FROZEN!"));
 
-        // Spray fail message rolls back freeze timer.
         st.on_chat("This ability is on cooldown!", 1_200, &cfg);
         assert_eq!(st.active_callout(1_300).map(|(t, _, _)| t), Some("SPRAY FAILED"));
         assert!(st.hits_hud_lines(1_300)[0].contains("—"));

@@ -1,6 +1,3 @@
-//! `KuudraTrackers` — Phase Splits & per-tier PBs, Kuudra Profit Tracker (session/hourly/lifetime),
-//! 60-Chest Cap Counter with idempotent tab sync & milestone reminders, and Phase/Misc Notifications.
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use crate::core::text::{clean_hypixel_text, format_duration_ms, short_format_coins};
 use crate::features::kuudra::state::{KuudraPhase, KuudraRunState, KuudraTier, PartyChatOutbox};
@@ -454,7 +451,6 @@ mod tests {
         assert_eq!(tr.pbs.tiers[KuudraTier::Infernal.tier_index()].total_ms, Some(85_000));
         let round = SplitPbStore::from_json(&tr.pbs.to_json());
         assert_eq!(round.tiers[KuudraTier::Infernal.tier_index()].total_ms, Some(85_000));
-        // Slower run does not overwrite PB.
         assert!(!tr.pbs.record_run(KuudraTier::Infernal, 120_000, [None; 6]));
         assert_eq!(tr.pbs.tiers[KuudraTier::Infernal.tier_index()].total_ms, Some(85_000));
     }
@@ -462,7 +458,7 @@ mod tests {
     #[test]
     fn profit_tracker_counts_once_computes_hourly_rate_and_persists() {
         let mut tr = KuudraTrackersState::default();
-        tr.session_profit.total_play_ms = 1_800_000; // 0.5 hr
+        tr.session_profit.total_play_ms = 1_800_000;
         let preview = ChestPreview {
             name: "Paid".into(),
             slot_idx: Some(12),

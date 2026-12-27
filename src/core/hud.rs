@@ -1,5 +1,3 @@
-//! Proportional HUD registry, layout math, live renderer, and drag HUD editor.
-
 use crate::core::config::{FeetConfig, HudPosition, MOD_VERSION};
 use mod_api::DrawContext;
 

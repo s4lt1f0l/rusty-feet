@@ -1,5 +1,3 @@
-//! #16 Route Guide — Dungeon room matching (`WorldScan.kt`), Odin waypoints, and 3D routes.
-
 use crate::core::json::{JsonValue, parse_json};
 use crate::core::text::clean_hypixel_text;
 use mod_api::{ConfigFiles, ConfigPath};
@@ -158,7 +156,6 @@ impl RoomRegistry {
     }
 }
 
-/// Java `String.hashCode()` over UTF-16 code units.
 pub fn java_string_hash(s: &str) -> i32 {
     let mut h: i32 = 0;
     for u in s.encode_utf16() {
@@ -167,7 +164,6 @@ pub fn java_string_hash(s: &str) -> i32 {
     h
 }
 
-/// Match `WorldScan.kt#getRoomCore` over block IDs sampled from `y = 140` down to `y = 12`.
 pub fn compute_room_core(column_block_ids_140_down_to_12: &[&str]) -> (i32, i32) {
     let mut sb = String::with_capacity(1024);
     let mut found_highest = false;

@@ -1,5 +1,3 @@
-//! #17 Crux Talisman — inventory lore parser and progress HUD (`CruxTalisman.kt`).
-
 use crate::core::text::clean_hypixel_text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,5 +1,3 @@
-//! Client-side `/feet` command parser.
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FeetCommand {
     OpenGui,
@@ -31,6 +29,29 @@ pub enum FeetCommand {
     KuudraShitterAdd { name: String, reason: String },
     KuudraShitterRemove(String),
     KuudraShitterList,
+    ProtectToggleHeld,
+    ProtectToggleId(Option<String>),
+    ProtectList,
+    ProtectClear,
+    KeyShortcutsList,
+    KeyShortcutsAdd { key: String, command: String },
+    KeyShortcutsRemove(String),
+    KeyShortcutsToggle(String),
+    KeyShortcutsClear,
+    KeyShortcutsReset,
+    LoadoutList,
+    LoadoutBind { target: String, key: String },
+    LoadoutReset,
+    PackDisablerOpen,
+    PackDisablerWhitelistList,
+    PackDisablerWhitelistAdd(Option<String>),
+    PackDisablerWhitelistRemove(String),
+    PackDisablerReplace {
+        target_key: String,
+        target_item: String,
+        extra: String,
+    },
+    PackDisablerClear,
     NavOpen,
     NavStop,
     NavSkip,
@@ -93,6 +114,10 @@ pub fn parse_command_line(line: &str) -> Option<FeetCommand> {
             _ => Some(FeetCommand::Help),
         },
         "kuudra" => parse_kuudra(&args[1..]),
+        "protect" => parse_protect(&args[1..]),
+        "ks" | "keyshortcuts" => parse_key_shortcuts(&args[1..]),
+        "loadout" => parse_loadout(&args[1..]),
+        "pd" | "packdisabler" => parse_pack_disabler(&args[1..]),
         _ => Some(FeetCommand::Help),
     }
 }
@@ -215,6 +240,110 @@ fn parse_kuudra(args: &[&str]) -> Option<FeetCommand> {
     }
 }
 
+fn parse_protect(args: &[&str]) -> Option<FeetCommand> {
+    let Some(&sub) = args.first() else {
+        return Some(FeetCommand::ProtectToggleHeld);
+    };
+    match sub.to_ascii_lowercase().as_str() {
+        "id" => Some(FeetCommand::ProtectToggleId(
+            args.get(1).map(|s| (*s).to_owned()),
+        )),
+        "list" => Some(FeetCommand::ProtectList),
+        "clear" => Some(FeetCommand::ProtectClear),
+        _ => Some(FeetCommand::Help),
+    }
+}
+
+fn parse_key_shortcuts(args: &[&str]) -> Option<FeetCommand> {
+    let Some(&sub) = args.first() else {
+        return Some(FeetCommand::KeyShortcutsList);
+    };
+    match sub.to_ascii_lowercase().as_str() {
+        "list" => Some(FeetCommand::KeyShortcutsList),
+        "add" => {
+            let key = (*args.get(1)?).to_owned();
+            if args.len() < 3 {
+                return Some(FeetCommand::Help);
+            }
+            let command = args[2..].join(" ");
+            Some(FeetCommand::KeyShortcutsAdd { key, command })
+        }
+        "remove" => args
+            .get(1)
+            .map(|k| FeetCommand::KeyShortcutsRemove((*k).to_owned()))
+            .or(Some(FeetCommand::Help)),
+        "toggle" => args
+            .get(1)
+            .map(|k| FeetCommand::KeyShortcutsToggle((*k).to_owned()))
+            .or(Some(FeetCommand::Help)),
+        "clear" => Some(FeetCommand::KeyShortcutsClear),
+        "reset" => Some(FeetCommand::KeyShortcutsReset),
+        _ => Some(FeetCommand::Help),
+    }
+}
+
+fn parse_loadout(args: &[&str]) -> Option<FeetCommand> {
+    let Some(&sub) = args.first() else {
+        return Some(FeetCommand::LoadoutList);
+    };
+    match sub.to_ascii_lowercase().as_str() {
+        "list" => Some(FeetCommand::LoadoutList),
+        "bind" => {
+            let (Some(&target), Some(&key)) = (args.get(1), args.get(2)) else {
+                return Some(FeetCommand::Help);
+            };
+            Some(FeetCommand::LoadoutBind {
+                target: target.to_owned(),
+                key: key.to_owned(),
+            })
+        }
+        "reset" => Some(FeetCommand::LoadoutReset),
+        _ => Some(FeetCommand::Help),
+    }
+}
+
+fn parse_pack_disabler(args: &[&str]) -> Option<FeetCommand> {
+    let Some(&sub) = args.first() else {
+        return Some(FeetCommand::PackDisablerOpen);
+    };
+    match sub.to_ascii_lowercase().as_str() {
+        "gui" | "open" | "edit" => Some(FeetCommand::PackDisablerOpen),
+        "wl" | "whitelist" => {
+            let Some(&act) = args.get(1) else {
+                return Some(FeetCommand::PackDisablerWhitelistList);
+            };
+            match act.to_ascii_lowercase().as_str() {
+                "list" => Some(FeetCommand::PackDisablerWhitelistList),
+                "add" => Some(FeetCommand::PackDisablerWhitelistAdd(
+                    args.get(2).map(|s| (*s).to_owned()),
+                )),
+                "remove" | "rm" | "del" => args
+                    .get(2)
+                    .map(|s| FeetCommand::PackDisablerWhitelistRemove((*s).to_owned()))
+                    .or(Some(FeetCommand::Help)),
+                _ => Some(FeetCommand::PackDisablerWhitelistAdd(Some(act.to_owned()))),
+            }
+        }
+        "replace" | "rep" => {
+            let (Some(&target_key), Some(&target_item)) = (args.get(1), args.get(2)) else {
+                return Some(FeetCommand::Help);
+            };
+            let extra = if args.len() > 3 {
+                args[3..].join(" ")
+            } else {
+                String::new()
+            };
+            Some(FeetCommand::PackDisablerReplace {
+                target_key: target_key.to_owned(),
+                target_item: target_item.to_owned(),
+                extra,
+            })
+        }
+        "clear" => Some(FeetCommand::PackDisablerClear),
+        _ => Some(FeetCommand::Help),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +354,27 @@ mod tests {
         assert_eq!(parse_command_line("  FEET gui "), Some(FeetCommand::OpenGui));
         assert_eq!(parse_command_line("feet hud"), Some(FeetCommand::OpenHudEditor));
         assert_eq!(parse_command_line("feet status"), Some(FeetCommand::Status));
+        assert_eq!(parse_command_line("feet pd"), Some(FeetCommand::PackDisablerOpen));
+        assert_eq!(
+            parse_command_line("feet pd whitelist add GYROKINETIC_WAND"),
+            Some(FeetCommand::PackDisablerWhitelistAdd(Some(
+                "GYROKINETIC_WAND".to_owned()
+            )))
+        );
+        assert_eq!(
+            parse_command_line("feet pd whitelist remove GYROKINETIC_WAND"),
+            Some(FeetCommand::PackDisablerWhitelistRemove(
+                "GYROKINETIC_WAND".to_owned()
+            ))
+        );
+        assert_eq!(
+            parse_command_line("feet pd replace HYPERION diamond_sword"),
+            Some(FeetCommand::PackDisablerReplace {
+                target_key: "HYPERION".to_owned(),
+                target_item: "diamond_sword".to_owned(),
+                extra: String::new(),
+            })
+        );
         assert_eq!(parse_command_line("feet prices"), Some(FeetCommand::Prices));
         assert_eq!(
             parse_command_line("feet toggle Click_GUI"),
@@ -266,5 +416,78 @@ mod tests {
         assert_eq!(parse_command_line("feet bogus"), Some(FeetCommand::Help));
         assert_eq!(parse_command_line("feetfoo"), None);
         assert_eq!(parse_command_line("help"), None);
+        assert_eq!(
+            parse_command_line("feet protect"),
+            Some(FeetCommand::ProtectToggleHeld)
+        );
+        assert_eq!(
+            parse_command_line("feet protect id"),
+            Some(FeetCommand::ProtectToggleId(None))
+        );
+        assert_eq!(
+            parse_command_line("feet protect id HYPERION"),
+            Some(FeetCommand::ProtectToggleId(Some("HYPERION".into())))
+        );
+        assert_eq!(
+            parse_command_line("feet protect list"),
+            Some(FeetCommand::ProtectList)
+        );
+        assert_eq!(
+            parse_command_line("feet protect clear"),
+            Some(FeetCommand::ProtectClear)
+        );
+        assert_eq!(
+            parse_command_line("feet protect bogus"),
+            Some(FeetCommand::Help)
+        );
+        assert_eq!(
+            parse_command_line("feet ks"),
+            Some(FeetCommand::KeyShortcutsList)
+        );
+        assert_eq!(
+            parse_command_line("feet keyshortcuts add m5 /loadouts"),
+            Some(FeetCommand::KeyShortcutsAdd {
+                key: "m5".into(),
+                command: "/loadouts".into(),
+            })
+        );
+        assert_eq!(
+            parse_command_line("feet ks add f /gfs ender pearl 32"),
+            Some(FeetCommand::KeyShortcutsAdd {
+                key: "f".into(),
+                command: "/gfs ender pearl 32".into(),
+            })
+        );
+        assert_eq!(
+            parse_command_line("feet ks remove 2"),
+            Some(FeetCommand::KeyShortcutsRemove("2".into()))
+        );
+        assert_eq!(
+            parse_command_line("feet ks toggle f"),
+            Some(FeetCommand::KeyShortcutsToggle("f".into()))
+        );
+        assert_eq!(
+            parse_command_line("feet ks clear"),
+            Some(FeetCommand::KeyShortcutsClear)
+        );
+        assert_eq!(
+            parse_command_line("feet ks reset"),
+            Some(FeetCommand::KeyShortcutsReset)
+        );
+        assert_eq!(
+            parse_command_line("feet loadout"),
+            Some(FeetCommand::LoadoutList)
+        );
+        assert_eq!(
+            parse_command_line("feet loadout bind 4 q"),
+            Some(FeetCommand::LoadoutBind {
+                target: "4".into(),
+                key: "q".into(),
+            })
+        );
+        assert_eq!(
+            parse_command_line("feet loadout reset"),
+            Some(FeetCommand::LoadoutReset)
+        );
     }
 }

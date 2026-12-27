@@ -1,5 +1,3 @@
-//! Zero-dependency JSON parser and pretty serializer for config and cached API data.
-
 const MAX_DEPTH: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]

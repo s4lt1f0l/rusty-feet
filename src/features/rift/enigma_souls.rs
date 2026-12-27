@@ -1,5 +1,3 @@
-//! #19 Enigma Souls — Rift Enigma Soul markers with persistence (`EnigmaSouls.kt`).
-
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use crate::core::repo::parse_sh_vec;
 use crate::core::text::clean_hypixel_text;

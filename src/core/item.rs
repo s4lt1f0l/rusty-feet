@@ -1,5 +1,3 @@
-//! Shared SkyBlock item metadata helpers (pure parsing + thin `mod_api` adapters).
-
 use crate::core::text::{parse_legacy_spans, strip_control_codes};
 use crate::features::skyblock::item_list::{
     CatalogEntry, build_skull_texture_b64, deterministic_uuid_ints,
@@ -8,7 +6,6 @@ use mod_api::text::TextStyle;
 use mod_api::{ClientHost, Compound, Identifier, ItemKey, ItemStack, Tag, Text};
 use std::collections::HashMap;
 
-/// Parse `"Strength: +610"` or `"Strength: +1,234.5"` from item lore lines.
 pub fn parse_weapon_strength(lore_lines: &[String]) -> f64 {
     for raw in lore_lines {
         let cleaned = strip_control_codes(raw);
@@ -44,7 +41,6 @@ pub fn parse_weapon_strength(lore_lines: &[String]) -> f64 {
     0.0
 }
 
-/// Extract Hypixel SkyBlock item ID (`custom_data.id`) from an [`ItemStack`].
 pub fn skyblock_item_id(stack: &ItemStack) -> Option<String> {
     let nbt = stack.components()?.as_nbt();
     let custom_data = nbt
@@ -66,7 +62,6 @@ pub fn skyblock_item_id(stack: &ItemStack) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Read an integer attribute from `custom_data`.
 pub fn skyblock_custom_data_int(stack: &ItemStack, key: &str) -> Option<i32> {
     let nbt = stack.components()?.as_nbt();
     let custom_data = nbt
@@ -90,12 +85,10 @@ pub fn skyblock_custom_data_int(stack: &ItemStack, key: &str) -> Option<i32> {
         })
 }
 
-/// Read a boolean attribute from `custom_data` (handles byte/int 1 as true).
 pub fn skyblock_custom_data_bool(stack: &ItemStack, key: &str) -> bool {
     skyblock_custom_data_int(stack, key).is_some_and(|v| v != 0)
 }
 
-/// Read a string attribute from `custom_data` (e.g. `uuid`, `petInfo`).
 pub fn skyblock_custom_data_string(stack: &ItemStack, key: &str) -> Option<String> {
     let nbt = stack.components()?.as_nbt();
     let custom_data = nbt
@@ -117,7 +110,6 @@ pub fn skyblock_custom_data_string(stack: &ItemStack, key: &str) -> Option<Strin
         .filter(|s| !s.is_empty())
 }
 
-/// Read Hypixel `custom_data.enchantments` compound entries (used for Enchanted Books).
 pub fn skyblock_enchantments(stack: &ItemStack) -> Vec<(String, i32)> {
     let Some(nbt) = stack.components().map(|c| c.as_nbt()) else {
         return Vec::new();
@@ -148,7 +140,6 @@ pub fn skyblock_enchantments(stack: &ItemStack) -> Vec<(String, i32)> {
         .collect()
 }
 
-/// Read `minecraft:dyed_color` RGB value (`0xRRGGBB`) from item components.
 pub fn item_dyed_color(stack: &ItemStack) -> Option<u32> {
     let nbt = stack.components()?.as_nbt();
     let (_, val) = nbt.iter().find(|(k, _)| {
@@ -168,7 +159,6 @@ pub fn item_dyed_color(stack: &ItemStack) -> Option<u32> {
     }
 }
 
-/// Return the Etherwarp teleport range for a held SkyBlock item, if Etherwarp-capable.
 pub fn etherwarp_range(stack: &ItemStack) -> Option<f64> {
     let id = skyblock_item_id(stack)?;
     let capable = id == "ETHERWARP_CONDUIT"
@@ -187,7 +177,6 @@ pub fn etherwarp_range(stack: &ItemStack) -> Option<f64> {
     Some(57.0 + tuned.clamp(0, 4) as f64)
 }
 
-/// Render an item stack's lore lines to plain strings.
 pub fn item_lore_plain(stack: &ItemStack, host: &dyn ClientHost) -> Vec<String> {
     stack
         .lore(host)
@@ -196,18 +185,15 @@ pub fn item_lore_plain(stack: &ItemStack, host: &dyn ClientHost) -> Vec<String> 
         .collect()
 }
 
-/// Compute a SkyBlock weapon's Strength stat from its lore.
 pub fn item_weapon_strength(stack: &ItemStack, host: &dyn ClientHost) -> f64 {
     let lore = item_lore_plain(stack, host);
     parse_weapon_strength(&lore)
 }
 
-/// Return the plain hover name of an item stack.
 pub fn item_hover_name_plain(stack: &ItemStack, host: &dyn ClientHost) -> String {
     strip_control_codes(&host.hover_name(stack)).into_owned()
 }
 
-/// Convert legacy Minecraft `§`-formatted text into a styled Horizon [`Text`] tree.
 pub fn legacy_to_text(input: &str) -> Text {
     let spans = parse_legacy_spans(input);
     if spans.is_empty() {
@@ -255,7 +241,6 @@ pub fn legacy_to_text(input: &str) -> Text {
 
 const MAX_CACHED_STACKS: usize = 2048;
 
-/// Bounded cache of synthetic [`ItemStack`] icons built for `ItemList`.
 #[derive(Default)]
 pub struct SyntheticStackCache {
     item_keys: HashMap<String, Option<ItemKey>>,
@@ -324,7 +309,6 @@ impl SyntheticStackCache {
             return stack;
         }
 
-        // Fallback when outside a loaded world or codec refuses: build NBT directly.
         let mut stack = ItemStack::of(key);
         let mut prop = Compound::new();
         prop.insert("name".into(), Tag::String("textures".into()));
@@ -373,8 +357,6 @@ impl SyntheticStackCache {
         Some(self.stacks.entry(entry.id.clone()).or_insert(stack))
     }
 
-    /// Plain fallback stack without profile/component payloads, and overwrites the
-    /// cache entry for `id` so failing payloads are not retried every frame.
     pub fn store_fallback(
         &mut self,
         host: &dyn ClientHost,

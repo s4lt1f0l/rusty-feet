@@ -1,5 +1,3 @@
-//! SkyBlock item price store, pure-Rust API parsers, and disk cache ported from `ItemPrices.kt`.
-
 use crate::core::http::{HttpPurpose, HttpQueue};
 use crate::core::json::{JsonValue, parse_json, to_json_string};
 use mod_api::{ConfigFiles, ConfigPath};
@@ -640,11 +638,9 @@ mod tests {
         );
         assert!(store.bazaar_bulk_too_large);
 
-        // Falls back to Coflnet bazaar snapshot when bulk was too large.
         assert_eq!(store.bazaar_price("FLAWED_RUBY_GEM", 1_000, &mut q), None);
         assert_eq!(q.pending_count(), 1);
 
-        // Auction cache hit + miss TTL.
         assert_eq!(store.price("NECRON_HANDLE", 1_000, &mut q), None);
         store.on_http_response(
             HttpPurpose::CoflnetBin {
@@ -657,7 +653,6 @@ mod tests {
         );
         assert_eq!(store.price("NECRON_HANDLE", 3_000, &mut q), Some(650_000_000.0));
 
-        // Cache roundtrip for bulk maps.
         store.bazaar.insert("TEST_BZ".into(), 123.4);
         store.lowest_bins.insert("TEST_LBIN".into(), 999.0);
         let roundtripped = PriceStore::from_cache_json(&store.to_cache_json());

@@ -1,7 +1,3 @@
-//! `KuudraBuild` — Build Progress HUD (%, fresh count, ETA), color-coded Build Helper Waypoints
-//! (red→orange→yellow→green), Fresh message/timers/countdown/highlight, Elle highlight & dialogue
-//! filter, Ballista sound replace, and Lucky Build tracker.
-
 use crate::core::text::clean_hypixel_text;
 use crate::features::kuudra::state::PartyChatOutbox;
 use std::collections::HashMap;
@@ -9,15 +5,22 @@ use std::collections::HashMap;
 const FRESH_DURATION_MS: u64 = 10_000;
 const FRESH_DEDUP_MS: u64 = 2_000;
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveBuildPile {
+    pub pos: [f64; 3],
+    pub label: String,
+    pub pct: f32,
+}
+
 pub fn build_pile_color(pct: f32) -> u32 {
     if pct < 25.0 {
-        0xFFFF_5555 // Red
+        0xFFFF_5555
     } else if pct < 50.0 {
-        0xFFFF_AA00 // Orange
+        0xFFFF_AA00
     } else if pct < 75.0 {
-        0xFFFF_EE55 // Yellow
+        0xFFFF_EE55
     } else {
-        0xFF55_FF55 // Green
+        0xFF55_FF55
     }
 }
 
@@ -26,7 +29,6 @@ pub fn is_elle_spam_dialogue(plain: &str) -> bool {
     if !clean.starts_with("[NPC] Elle:") {
         return false;
     }
-    // Keep critical phase transition / start lines.
     if clean.contains("Okay adventurers")
         || clean.contains("Head over to the main platform")
         || clean.contains("Great work collecting my supplies")
@@ -59,7 +61,7 @@ pub fn parse_build_pct(text: &str) -> Option<f32> {
 #[derive(Debug, Default)]
 pub struct BuildState {
     pub overall_pct: f32,
-    pub piles: [Option<f32>; 7],
+    pub active_piles: Vec<LiveBuildPile>,
     pub last_sample_pct: f32,
     pub last_sample_ms: u64,
     pub estimated_rate_per_sec: f32,
@@ -73,7 +75,7 @@ pub struct BuildState {
 impl BuildState {
     pub fn reset(&mut self) {
         self.overall_pct = 0.0;
-        self.piles = [None; 7];
+        self.active_piles.clear();
         self.last_sample_pct = 0.0;
         self.last_sample_ms = 0;
         self.estimated_rate_per_sec = 0.0;
@@ -84,9 +86,14 @@ impl BuildState {
         self.lucky_build_procs = 0;
     }
 
-    pub fn update_progress(&mut self, overall_pct: f32, piles: [Option<f32>; 7], now_ms: u64) {
-        let clamped = if overall_pct.is_finite() {
-            overall_pct.clamp(0.0, 100.0)
+    pub fn update_live_piles(&mut self, piles: Vec<LiveBuildPile>, now_ms: u64) {
+        let overall = if piles.is_empty() {
+            self.overall_pct
+        } else {
+            piles.iter().map(|p| p.pct).sum::<f32>() / piles.len() as f32
+        };
+        let clamped = if overall.is_finite() {
+            overall.clamp(0.0, 100.0)
         } else {
             self.overall_pct
         };
@@ -108,7 +115,7 @@ impl BuildState {
             self.last_sample_ms = now_ms;
         }
         self.overall_pct = clamped;
-        self.piles = piles;
+        self.active_piles = piles;
     }
 
     pub fn eta_seconds(&self) -> Option<f32> {
@@ -119,7 +126,6 @@ impl BuildState {
         (rem.is_finite() && rem >= 0.0).then_some(rem)
     }
 
-    /// Returns `true` when this chat line should be hidden as Elle spam dialogue.
     pub fn on_chat(
         &mut self,
         plain: &str,
@@ -133,7 +139,9 @@ impl BuildState {
         if clean.is_empty() {
             return false;
         }
-        if clean.contains("Your Fresh Tools Perk doubled your building speed") {
+        if clean.contains("Your Fresh Tools Perk bonus doubles your building speed")
+            || (clean.contains("Your Fresh Tools Perk") && clean.contains("building speed"))
+        {
             if self.last_self_fresh_ms == 0
                 || now_ms.saturating_sub(self.last_self_fresh_ms) >= FRESH_DEDUP_MS
             {
@@ -158,7 +166,6 @@ impl BuildState {
             self.lucky_build_procs = self.lucky_build_procs.saturating_add(1);
             return false;
         }
-        // Party fresh message detection: "Party > Player: FRESH"
         if let Some((prefix, msg)) = clean.split_once(": ")
             && prefix.contains("Party >")
             && msg.to_ascii_uppercase().contains("FRESH")
@@ -189,7 +196,10 @@ impl BuildState {
     }
 
     pub fn hud_lines(&self) -> Vec<String> {
-        let mut lines = vec![format!("Build: {:.0}% | Fresh: {}", self.overall_pct, self.fresh_count)];
+        let mut lines = vec![format!(
+            "Build: {:.0}% | Fresh: {}",
+            self.overall_pct, self.fresh_count
+        )];
         if let Some(eta) = self.eta_seconds() {
             lines.push(format!("ETA: {eta:.1}s"));
         }
@@ -213,11 +223,25 @@ mod tests {
     }
 
     #[test]
-    fn eta_computed_from_rate_and_clamps_when_stalled() {
+    fn eta_computed_from_live_piles_and_clamps_when_stalled() {
         let mut st = BuildState::default();
-        st.update_progress(20.0, [None; 7], 1_000);
+        st.update_live_piles(
+            vec![LiveBuildPile {
+                pos: [-98.5, 78.4, -113.5],
+                label: "PROGRESS: 20%".into(),
+                pct: 20.0,
+            }],
+            1_000,
+        );
         assert_eq!(st.eta_seconds(), None);
-        st.update_progress(60.0, [None; 7], 11_000);
+        st.update_live_piles(
+            vec![LiveBuildPile {
+                pos: [-98.5, 78.4, -113.5],
+                label: "PROGRESS: 60%".into(),
+                pct: 60.0,
+            }],
+            11_000,
+        );
         let eta = st.eta_seconds().expect("eta available");
         assert!((eta - 10.0).abs() < 0.5);
 
@@ -226,28 +250,14 @@ mod tests {
     }
 
     #[test]
-    fn fresh_message_dedups_and_expires_after_ten_seconds() {
+    fn fresh_message_matches_real_hypixel_text_and_dedups() {
         let mut st = BuildState::default();
         let mut out = PartyChatOutbox::default();
         st.overall_pct = 42.0;
 
-        st.on_chat(
-            "Your Fresh Tools Perk doubled your building speed for 10 seconds!",
-            Some("Alice"),
-            10_000,
-            true,
-            false,
-            &mut out,
-        );
-        // Duplicate within 2 s ignored.
-        st.on_chat(
-            "Your Fresh Tools Perk doubled your building speed for 10 seconds!",
-            Some("Alice"),
-            11_000,
-            true,
-            false,
-            &mut out,
-        );
+        let hypixel_fresh = "Your Fresh Tools Perk bonus doubles your building speed for the next 10 seconds!";
+        st.on_chat(hypixel_fresh, Some("Alice"), 10_000, true, false, &mut out);
+        st.on_chat(hypixel_fresh, Some("Alice"), 11_000, true, false, &mut out);
         assert_eq!(st.fresh_count, 1);
         assert_eq!(out.poll(10_000), Some("/pc FRESH (42%)".into()));
         assert!(st.self_fresh_remaining(15_000).is_some_and(|r| (r - 5.0).abs() < 0.05));
@@ -262,7 +272,7 @@ mod tests {
         assert!(!is_elle_spam_dialogue("[NPC] Elle: The Ballista is finally ready!"));
         assert!(is_ballista_build_sound("minecraft:block.anvil.use"));
         assert!(!is_ballista_build_sound("minecraft:entity.arrow.hit"));
-        assert_eq!(parse_build_pct("Progress: 42%"), Some(42.0));
+        assert_eq!(parse_build_pct("PROGRESS: 42%"), Some(42.0));
         assert_eq!(parse_build_pct("§a§l100%"), Some(100.0));
         assert_eq!(parse_build_pct("No percent"), None);
     }

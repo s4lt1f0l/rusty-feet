@@ -2,7 +2,7 @@ mod core;
 mod features;
 
 use core::commands::{self, FeetCommand};
-use core::config::{FeetConfig, MOD_VERSION, load_config, save_config};
+use core::config::{FeetConfig, MOD_VERSION, SettingValue, load_config, save_config};
 use core::http::HttpQueue;
 use core::hud::{
     self, ALL_HUDS, ARMOR_HUD, ARMOR_STACKS_HUD, ARROW_POISONS_HUD, CORPSE_PATH_HUD,
@@ -28,6 +28,7 @@ use core::prices::{PriceStore, PriceUpdateOutcome, load_price_cache, save_price_
 use core::protocol::{BossBarSnapshot, ServerMetrics, SessionSnapshot, decode_hypixel_location};
 use core::render3d::{self, Aabb, BoxStyle};
 use core::repo::RepoStore;
+use core::text::strip_control_codes;
 use core::ticks::TickScheduler;
 use core::ui::{self, ActiveScreen, ClickGuiState, UiAction};
 use features::dungeon::etherwarp_aim::{self, EtherwarpHit};
@@ -49,7 +50,7 @@ use features::kuudra::reminders::{
     KuudraRemindersState, format_stomach_hp, is_in_stomach, is_tuxedo_chestplate,
 };
 use features::kuudra::state::{KuudraRunState, KuudraTier};
-use features::kuudra::supplies::{SuppliesConfig, SuppliesState};
+use features::kuudra::supplies::{SuppliesConfig, SuppliesState, crate_in_reel_range};
 use features::kuudra::trackers::{ChestCounterState, KuudraTrackersState};
 use features::kuudra::waypoints_data::{KuudraWaypoints, load_kuudra_waypoints};
 use features::kuudra::{scan_kuudra_world, worn_armor_stacks};
@@ -58,6 +59,7 @@ use features::render::cps_counter::CpsState;
 use features::render::lava_replacement::{self, LavaReplaceConfig, WATER_TINT_ARGB};
 use features::render::mob_health_bars::{self, MobBarEntry, MobHealthBarsState};
 use features::render::peach_blossom::{self, PeachBlossomRng};
+use features::render::rarity_outline::{self, SkyBlockRarity};
 use features::rift::crux_talisman::{CruxTalismanState, format_crux_hud, parse_crux_talisman_lore};
 use features::rift::dance_room::{DanceRoomState, DanceSoundEvent, classify_dance_sound};
 use features::rift::enigma_souls::{EnigmaSoulsState, is_enigma_unlock_chat};
@@ -70,6 +72,7 @@ use features::rift::vampire_slayer::{
     is_bloodfiend_name, is_steakable_tag, is_twinclaws_tag,
 };
 use features::skyblock::clock::{self, ColorMode, TimeFormat};
+use features::skyblock::copy_chat::{self, CopyChatState};
 use features::skyblock::corpse_pathfinder::{self, CorpsePathfinderState, VoxelGrid};
 use features::skyblock::corpse_profit::{
     self, CorpseChatReport, CorpseProfitState, CorpseScope, in_glacite_area,
@@ -81,44 +84,68 @@ use features::skyblock::croesus_profit::{
 };
 use features::skyblock::dye_preview::{DYES_URL, DyePreviewState, DyeUiAction};
 use features::skyblock::item_list::{self, ItemListState};
+use features::skyblock::key_shortcuts::{
+    KEY_SHORTCUTS_FILE, KeyShortcutsState, display_key_label, is_unbound_key,
+    mouse_button_to_key_name,
+};
+use features::skyblock::loadout_keybinds::{
+    self, ContainerSlotInfo, LOADOUT_KEYBINDS_FILE, LoadoutAction, LoadoutKeybindsState,
+};
 use features::skyblock::magical_power::{
     self, MagicalPowerState, OwnedAccessory, parse_accessory_bag_title,
 };
 use features::skyblock::navigation::{self, Graph, NavigationState};
+use features::skyblock::pack_disabler::{
+    self, ModelStripMode, PACK_DISABLER_FILE, PackBlockMode, PackDisablerField, PackDisablerState,
+    PackDisablerTab, PackDisablerUiAction, ReplaceMatchKind,
+};
+pub use features::skyblock::pack_disabler::{
+    ItemRewrite as PackDisablerItemRewrite, SkullProfileSpec as PackDisablerSkullProfile,
+};
 use features::skyblock::sack_value::{
     SackEntry, SackValueState, instant_sell_price, is_sack_title, parse_stored_amount,
 };
 use features::skyblock::party_commands::{
     self, PartyCmdAction, PartyCmdConfig, PartyCmdContext, PartyCmdMode, PartyCommandsState,
 };
+use features::skyblock::protect_item::{
+    PROTECTED_ITEMS_PATH, ProtectedItemsState, is_dangerous_menu_title,
+};
 use features::skyblock::ragnarock::{
     AlertStyle, MessageStyle, RAG_ID, RagnarockAction, RagnarockConfig, RagnarockState,
     is_ragnarock_sound,
 };
 use features::skyblock::send_coords::{SendChatChannel, SendCoordsState};
+use features::skyblock::slot_locking::{self, LockKeyOutcome, SLOT_LOCKS_PATH, SlotLockingState};
 use features::skyblock::ultra_rare_book_alert::{
     UltraRareState, detect_ultra_rare_slot, is_superpairs_title,
 };
 use mod_api::{
     AddSectionGeometryEvent, BlockKey, BlockPart, BlockRenderVisibilityEvent, ClickInput,
-    ClientBlockChangedEvent, ClientChatReceivedEvent, ClientClickInputEvent,
+    ClientBlockChangedEvent, ClientChatClearEvent, ClientChatReceivedEvent, ClientClickInputEvent,
     ClientConnectionInitEvent, ClientHost,
-    ClientHttpResponseEvent, ClientLevelLoadEvent, ClientLevelUnloadEvent, ClientPacketEvent,
+    ClientHttpResponseEvent, ClientLevelLoadEvent, ClientLevelUnloadEvent, ClientOption,
+    ClientOptionValue, ClientPacketEvent,
     ClientPacketSendEvent, ClientParticleAddedEvent, ClientPlayerLoggingOutEvent,
-    ClientTickPostEvent, Command, CommandEvent, ConfigFiles, ContainerMouseInput,
-    ContainerMouseInputPreEvent, EquipmentSlot, Flow, GuiLayerPreEvent, Hand, Hooks, HttpFailure,
+    ClientTickPostEvent, Command, CommandEvent, ConfigFiles, ConfigPath, ContainerMouseInput,
+    ContainerMouseInputPreEvent, DrawContext, EquipmentSlot, Flow, GuiLayerPreEvent, Hand, Hooks,
+    HttpFailure,
     HttpOutcome, InputKeyEvent, ItemTooltipEvent, KeyAction, KeyConflictContext,
     KeyMappingPreEvent, KeyRegistration, LightLayer, LoopContext, MenuClick, MenuSlotKind,
-    MouseButton, MouseButtonPostEvent, ParticleKey, ParticleOptions, PlaySoundEvent,
+    MouseButton, MouseButtonPostEvent, NightVisionScaleEvent, ParticleKey, ParticleOptions,
+    PlaySoundEvent,
     RegisterClientCommandsEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
     RenderLivingTintEvent, RenderNameTagEvent, ScreenCharTypedPreEvent, ScreenClosingEvent,
     ScreenExclusionAreasEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderPostEvent,
+    ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent,
+    ScreenMouseButtonReleasedPreEvent,
+    ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderForegroundEvent,
+    ScreenRenderInventoryMobEffectsEvent, ScreenRenderPostEvent,
     SectionGeometry, SectionGeometryContext, SectionQuad, SoundPlay, SubmitCustomGeometryEvent,
-    Text, TextHover, WorldDepth,
+    SwapWith, Text, TextHover, WorldDepth,
 };
 use mod_api::text::{TextClick, TextStyle};
+use std::cell::Cell;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -127,6 +154,117 @@ const SESSION_SYNC_INTERVAL_TICKS: u64 = 10;
 const KEY_OPEN_GUI: &str = "open_gui";
 const KEY_SEND_COORDS: &str = "send_coords";
 const KEY_PCMD_RUN: &str = "pcmd_run";
+
+struct PackDisablerLive {
+    block_mode: PackBlockMode,
+    strip_mode: ModelStripMode,
+    keep_runes: bool,
+    state: PackDisablerState,
+}
+
+impl Default for PackDisablerLive {
+    fn default() -> Self {
+        Self {
+            block_mode: PackBlockMode::HypixelOnly,
+            strip_mode: ModelStripMode::KeepWhitelisted,
+            keep_runes: true,
+            state: PackDisablerState::default(),
+        }
+    }
+}
+
+static PACK_DISABLER_BLOCK_ACTIVE: AtomicBool = AtomicBool::new(false);
+static PACK_DISABLER_ITEM_ACTIVE: AtomicBool = AtomicBool::new(false);
+static PACK_DISABLER_LIVE: OnceLock<Mutex<PackDisablerLive>> = OnceLock::new();
+
+thread_local! {
+    static PACK_DISABLER_REENTRY: Cell<bool> = const { Cell::new(false) };
+}
+
+fn pack_disabler_live() -> &'static Mutex<PackDisablerLive> {
+    PACK_DISABLER_LIVE.get_or_init(|| Mutex::new(PackDisablerLive::default()))
+}
+
+pub struct PackDisablerRewriteGuard;
+
+impl Drop for PackDisablerRewriteGuard {
+    fn drop(&mut self) {
+        PACK_DISABLER_REENTRY.with(|f| f.set(false));
+    }
+}
+
+pub fn pack_disabler_enter_rewrite() -> PackDisablerRewriteGuard {
+    PACK_DISABLER_REENTRY.with(|f| f.set(true));
+    PackDisablerRewriteGuard
+}
+
+pub fn pack_disabler_on_pack_push(url: &str) -> bool {
+    if !PACK_DISABLER_BLOCK_ACTIVE.load(Ordering::Acquire) {
+        return false;
+    }
+    let mut live = pack_disabler_live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if pack_disabler::should_block_pack_url(live.block_mode, url) {
+        live.state.last_pack_url = Some(url.to_owned());
+        true
+    } else {
+        false
+    }
+}
+
+pub fn pack_disabler_item_active() -> bool {
+    PACK_DISABLER_ITEM_ACTIVE.load(Ordering::Acquire)
+        && !PACK_DISABLER_REENTRY.with(Cell::get)
+}
+
+pub fn pack_disabler_resolve_rewrite(
+    sb_id: Option<&str>,
+    uuid: Option<&str>,
+    item_model: Option<&str>,
+) -> Option<PackDisablerItemRewrite> {
+    let live = pack_disabler_live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    live.state
+        .resolve_item_rewrite(live.strip_mode, live.keep_runes, sb_id, uuid, item_model)
+}
+
+fn sync_pack_disabler_live(config: &FeetConfig, state: &PackDisablerState) {
+    let mod_en = config.module_enabled("pack_disabler", false);
+    let block_en = mod_en && config.setting_bool("pack_disabler", "block_server_pack", false);
+    let block_mode = PackBlockMode::from_choice(config.setting_choice(
+        "pack_disabler",
+        "block_scope",
+        2,
+        0,
+    ));
+    let strip_mode = ModelStripMode::from_choice(config.setting_choice(
+        "pack_disabler",
+        "model_mode",
+        3,
+        0,
+    ));
+    let keep_runes = config.setting_bool("pack_disabler", "keep_runes", true);
+    let has_replacements = state.replacements.iter().any(|r| r.enabled);
+    let item_en = mod_en && (has_replacements || strip_mode != ModelStripMode::KeepAll);
+    {
+        let mut live = pack_disabler_live()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let last_url = live.state.last_pack_url.clone();
+        live.block_mode = block_mode;
+        live.strip_mode = strip_mode;
+        live.keep_runes = keep_runes;
+        live.state.whitelist = state.whitelist.clone();
+        live.state.replacements = state.replacements.clone();
+        if live.state.last_pack_url.is_none() {
+            live.state.last_pack_url = last_url;
+        }
+    }
+    PACK_DISABLER_BLOCK_ACTIVE.store(block_en, Ordering::Release);
+    PACK_DISABLER_ITEM_ACTIVE.store(item_en, Ordering::Release);
+}
 
 struct RuntimeState {
     config: FeetConfig,
@@ -151,14 +289,12 @@ struct RuntimeState {
     http_send_buf: Vec<(u64, String)>,
     due_ticks_buf: Vec<&'static str>,
     announce_next_price_refresh: bool,
-    // Phase 2 feature states
     cps: CpsState,
     send_coords: SendCoordsState,
     ragnarock: RagnarockState,
     ultra_rare: UltraRareState,
     party_commands: PartyCommandsState,
     corpse_profit: CorpseProfitState,
-    // Phase 3 Kuudra states
     armor_stacks: ArmorStacksState,
     last_armor_summary: ArmorPieceSummary,
     p5_timer: P5TimerState,
@@ -172,7 +308,6 @@ struct RuntimeState {
     last_stomach_hp: Option<f32>,
     hit_indicator: HitIndicatorState,
     last_poison_summary: (u32, u32, Option<&'static str>),
-    // Kuudra Suite shared state (Slices 1–6)
     kuudra_run: KuudraRunState,
     kuudra_waypoints: KuudraWaypoints,
     kuudra_waypoints_loaded: bool,
@@ -190,7 +325,6 @@ struct RuntimeState {
     kuudra_held_id: Option<String>,
     pending_close_server_screen: bool,
     pending_shop_click_slot: Option<usize>,
-    // Phase 4 shared repo + feature states
     repo: RepoStore,
     etherwarp_hit: Option<EtherwarpHit>,
     route_guide: RouteGuideState,
@@ -204,7 +338,6 @@ struct RuntimeState {
     mob_bars: MobHealthBarsState,
     last_player_pos: Option<[f64; 3]>,
     last_player_on_ground: bool,
-    // Phase 5 container overlays, tooltips & custom screens
     croesus: CroesusProfitState,
     sack_value: SackValueState,
     magical_power: MagicalPowerState,
@@ -213,6 +346,20 @@ struct RuntimeState {
     dye_preview: DyePreviewState,
     timecharm: TimecharmGuideState,
     peach_rng: PeachBlossomRng,
+    protect_item: ProtectedItemsState,
+    slot_locking: SlotLockingState,
+    pending_slot_lock_msg: Option<String>,
+    copy_chat: CopyChatState,
+    key_shortcuts: KeyShortcutsState,
+    loadout_keybinds: LoadoutKeybindsState,
+    pack_disabler: PackDisablerState,
+    pending_loadout_click_slot: Option<usize>,
+    saved_view_bobbing: Option<bool>,
+    applied_view_bobbing: Option<bool>,
+    saved_fullbright: Option<bool>,
+    saved_brightness: Option<f32>,
+    applied_fullbright: Option<bool>,
+    pending_keybind_updates: Vec<(&'static str, String)>,
 }
 
 impl Default for RuntimeState {
@@ -297,11 +444,75 @@ impl Default for RuntimeState {
             dye_preview: DyePreviewState::default(),
             timecharm: TimecharmGuideState::default(),
             peach_rng: PeachBlossomRng::default(),
+            protect_item: ProtectedItemsState::default(),
+            slot_locking: SlotLockingState::default(),
+            pending_slot_lock_msg: None,
+            copy_chat: CopyChatState::default(),
+            key_shortcuts: KeyShortcutsState::default(),
+            loadout_keybinds: LoadoutKeybindsState::default(),
+            pack_disabler: PackDisablerState::default(),
+            pending_loadout_click_slot: None,
+            saved_view_bobbing: None,
+            applied_view_bobbing: None,
+            saved_fullbright: None,
+            saved_brightness: None,
+            applied_fullbright: None,
+            pending_keybind_updates: Vec::new(),
         }
     }
 }
 
 impl RuntimeState {
+    fn sync_registered_keybinds_from_host(&mut self, host: &dyn ClientHost) {
+        for (mapping_id, module_id, setting_key, default_enabled) in [
+            (KEY_OPEN_GUI, "click_gui", "open_gui_key", true),
+            (KEY_SEND_COORDS, "send_coords", "keybind", false),
+            (KEY_PCMD_RUN, "party_commands", "run_keybind", false),
+        ] {
+            if let Some((key, _)) = host.mod_key(MOD_ID, mapping_id) {
+                let norm = if is_unbound_key(&key) {
+                    String::new()
+                } else {
+                    key.to_ascii_lowercase()
+                };
+                self.config.set_setting_preserving_default(
+                    module_id,
+                    default_enabled,
+                    setting_key,
+                    SettingValue::Text(norm),
+                );
+            }
+        }
+    }
+
+    fn apply_ui_action(&mut self, action: UiAction, files: &dyn ConfigFiles) {
+        match action {
+            UiAction::DirtyConfig => {
+                self.config_dirty = true;
+                self.flush_if_dirty(files);
+            }
+            UiAction::DirtyConfigAndSyncKeybind { mapping_id, key } => {
+                self.config_dirty = true;
+                self.pending_keybind_updates.push((mapping_id, key));
+                self.flush_if_dirty(files);
+            }
+            UiAction::DirtyKeybinds => {
+                self.flush_if_dirty(files);
+            }
+            UiAction::OpenPackDisabler => {
+                self.active_screen = ActiveScreen::PackDisabler;
+                self.pack_disabler.focused_field = None;
+            }
+            UiAction::SwitchToHudEditor => {
+                self.active_screen = ActiveScreen::HudEditor;
+                self.hud_editor.dragging = None;
+            }
+            UiAction::CloseScreen => {
+                self.pending_close = true;
+            }
+            UiAction::None => {}
+        }
+    }
     fn ensure_loaded(&mut self, files: &dyn ConfigFiles) {
         if !self.config_loaded {
             self.config = load_config(files);
@@ -347,6 +558,47 @@ impl RuntimeState {
         if !self.kuudra_shitter.loaded {
             self.kuudra_shitter.load(files);
         }
+        if !self.protect_item.loaded {
+            let raw = ConfigPath::new(PROTECTED_ITEMS_PATH)
+                .ok()
+                .and_then(|p| files.read(&p).ok())
+                .and_then(|b| String::from_utf8(b).ok())
+                .unwrap_or_default();
+            self.protect_item.load_from_json(&raw);
+        }
+        if !self.slot_locking.loaded {
+            let raw = ConfigPath::new(SLOT_LOCKS_PATH)
+                .ok()
+                .and_then(|p| files.read(&p).ok())
+                .and_then(|b| String::from_utf8(b).ok())
+                .unwrap_or_default();
+            self.slot_locking.load_from_json(&raw);
+        }
+        if !self.key_shortcuts.loaded {
+            let raw = ConfigPath::new(KEY_SHORTCUTS_FILE)
+                .ok()
+                .and_then(|p| files.read(&p).ok())
+                .and_then(|b| String::from_utf8(b).ok())
+                .unwrap_or_default();
+            self.key_shortcuts.load_from_json(&raw);
+        }
+        if !self.loadout_keybinds.loaded {
+            let raw = ConfigPath::new(LOADOUT_KEYBINDS_FILE)
+                .ok()
+                .and_then(|p| files.read(&p).ok())
+                .and_then(|b| String::from_utf8(b).ok())
+                .unwrap_or_default();
+            self.loadout_keybinds.load_from_json(&raw);
+        }
+        if !self.pack_disabler.loaded {
+            let raw = ConfigPath::new(PACK_DISABLER_FILE)
+                .ok()
+                .and_then(|p| files.read(&p).ok())
+                .and_then(|b| String::from_utf8(b).ok())
+                .unwrap_or_default();
+            self.pack_disabler.load_from_json(&raw);
+            sync_pack_disabler_live(&self.config, &self.pack_disabler);
+        }
     }
 
     fn supplies_cfg(&self) -> SuppliesConfig {
@@ -383,6 +635,16 @@ impl RuntimeState {
             through_walls: self
                 .config
                 .setting_bool("kuudra_supplies", "through_walls", true),
+            reel_range: self
+                .config
+                .setting_bool("kuudra_supplies", "reel_range", true),
+            reel_range_radius: self.config.setting_number(
+                "kuudra_supplies",
+                "reel_range_radius",
+                6.0,
+                20.0,
+                12.0,
+            ),
         }
     }
 
@@ -410,6 +672,44 @@ impl RuntimeState {
         self.timecharm.save_if_dirty(files);
         self.kuudra_trackers.save_if_dirty(files);
         self.kuudra_shitter.save_if_dirty(files);
+        if self.protect_item.loaded && self.protect_item.dirty {
+            if let Ok(path) = ConfigPath::new(PROTECTED_ITEMS_PATH) {
+                let text = self.protect_item.to_json();
+                let _ = files.write(&path, text.as_bytes());
+            }
+            self.protect_item.dirty = false;
+        }
+        if self.slot_locking.loaded && self.slot_locking.dirty {
+            if let Ok(path) = ConfigPath::new(SLOT_LOCKS_PATH) {
+                let text = self.slot_locking.to_json();
+                let _ = files.write(&path, text.as_bytes());
+            }
+            self.slot_locking.dirty = false;
+        }
+        if self.key_shortcuts.loaded && self.key_shortcuts.dirty {
+            if let Ok(path) = ConfigPath::new(KEY_SHORTCUTS_FILE) {
+                let text = self.key_shortcuts.to_json();
+                let _ = files.write(&path, text.as_bytes());
+            }
+            self.key_shortcuts.dirty = false;
+        }
+        if self.loadout_keybinds.loaded && self.loadout_keybinds.dirty {
+            if let Ok(path) = ConfigPath::new(LOADOUT_KEYBINDS_FILE) {
+                let text = self.loadout_keybinds.to_json();
+                let _ = files.write(&path, text.as_bytes());
+            }
+            self.loadout_keybinds.dirty = false;
+        }
+        if self.pack_disabler.loaded && self.pack_disabler.dirty {
+            if let Ok(path) = ConfigPath::new(PACK_DISABLER_FILE) {
+                let text = self.pack_disabler.to_json();
+                let _ = files.write(&path, text.as_bytes());
+            }
+            self.pack_disabler.dirty = false;
+        }
+        if self.config_loaded && self.pack_disabler.loaded {
+            sync_pack_disabler_live(&self.config, &self.pack_disabler);
+        }
     }
 
     fn reset_kuudra_transient_state(&mut self) {
@@ -440,6 +740,7 @@ impl RuntimeState {
         self.kuudra_held_id = None;
         self.pending_close_server_screen = false;
         self.pending_shop_click_slot = None;
+        self.pending_loadout_click_slot = None;
     }
 
     fn reset_connection_state(&mut self, connected: bool, external_server: bool) {
@@ -455,6 +756,8 @@ impl RuntimeState {
         self.cps.reset();
         self.ragnarock.reset_level();
         self.ultra_rare.on_screen_closed();
+        self.slot_locking.on_screen_closed();
+        self.pending_slot_lock_msg = None;
         self.corpse_profit.clear_capture();
         self.reset_kuudra_transient_state();
         self.etherwarp_hit = None;
@@ -860,6 +1163,11 @@ struct Feet {
     kuudra_qol_hide_explosions: AtomicBool,
     kuudra_qol_hide_stands: AtomicBool,
     kuudra_qol_block_jump: AtomicBool,
+    protect_item_en: AtomicBool,
+    slot_locking_en: AtomicBool,
+    hide_inv_effects: AtomicBool,
+    hide_hud_effects: AtomicBool,
+    full_bright_no_flicker: AtomicBool,
 }
 
 impl Feet {
@@ -881,7 +1189,379 @@ impl Feet {
         self.kuudra_qol_hide_explosions.store(false, Ordering::Release);
         self.kuudra_qol_hide_stands.store(false, Ordering::Release);
         self.kuudra_qol_block_jump.store(false, Ordering::Release);
+        self.protect_item_en.store(false, Ordering::Release);
+        self.slot_locking_en.store(false, Ordering::Release);
     }
+
+    fn trigger_open_gui(&self, host: &mut dyn ClientHost) {
+        let files = host.config_files();
+        {
+            let mut st = self.lock_state();
+            st.ensure_loaded(files);
+            st.sync_registered_keybinds_from_host(host);
+            st.active_screen = ActiveScreen::ClickGui;
+            st.pending_close = false;
+        }
+        if !host.mod_screen_open(MOD_ID) {
+            self.lock_state().active_screen = ActiveScreen::None;
+        }
+    }
+
+    fn trigger_send_coords(&self, host: &mut dyn ClientHost) {
+        let (enabled, channel, max_dist) = {
+            let st = self.lock_state();
+            (
+                st.config.module_enabled("send_coords", false),
+                SendChatChannel::from_choice(st.config.setting_choice(
+                    "send_coords",
+                    "chat",
+                    3,
+                    0,
+                )),
+                st.config
+                    .setting_number("send_coords", "max_distance", 5.0, 300.0, 100.0)
+                    as f32,
+            )
+        };
+        if !enabled {
+            return;
+        }
+        let now_ms = host.millis();
+        let Some(hit) = host.raycast(max_dist) else {
+            let _ = host.chat_line(Text::literal(format!(
+                "Feet: no block within {} blocks.",
+                max_dist as i32
+            )));
+            return;
+        };
+        let cmd = self.lock_state().send_coords.try_build_command(
+            channel,
+            [hit.block_x, hit.block_y, hit.block_z],
+            now_ms,
+        );
+        if let Some(msg) = cmd {
+            let _ = host.send_chat(&msg);
+        }
+    }
+
+    fn trigger_pcmd_run(&self, host: &mut dyn ClientHost) {
+        let now_ms = host.millis();
+        let actions = {
+            let mut st = self.lock_state();
+            if !st.config.module_enabled("party_commands", false) {
+                return;
+            }
+            let cfg = st.party_cmd_cfg();
+            st.party_commands.run_newest(&cfg, now_ms)
+        };
+        dispatch_party_cmd_actions(host, actions);
+    }
+
+    fn resolve_kuudra_shop_slot(&self, host: &dyn ClientHost, key_name: &str) -> Option<usize> {
+        if !self.kuudra_qol_in_kuudra.load(Ordering::Acquire) {
+            return None;
+        }
+        let target_idx = {
+            let st = self.lock_state();
+            if st.item_list.search_focused
+                || !st.config.setting_bool("kuudra_qol", "shop_keybinds", false)
+            {
+                return None;
+            }
+            ui::kuudra_shop_slot_for_key(&st.config, key_name)?
+        };
+        if !host
+            .screen_title()
+            .is_some_and(|t| t.contains("Perk") || t.contains("Shop"))
+        {
+            return None;
+        }
+        let menu = host.screen_menu()?;
+        let count = menu.slot_count(host).unwrap_or(0);
+        let kinds = menu.slot_kinds(host).unwrap_or_default();
+        let mut visible_idx = 0usize;
+        for idx in 0..count {
+            if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
+                continue;
+            }
+            if let Some(Some(stack)) = menu.slot(host, idx) {
+                let name = item_hover_name_plain(&stack, host);
+                if !qol::is_useless_perk_slot(&name) {
+                    if visible_idx == target_idx {
+                        return Some(idx);
+                    }
+                    visible_idx += 1;
+                }
+            }
+        }
+        None
+    }
+
+    fn handle_slot_lock_release(&self, host: &dyn ClientHost, key_name: &str) -> Flow {
+        {
+            let st = self.lock_state();
+            if !st.slot_locking.bind_key_held {
+                return Flow::Continue;
+            }
+            let lock_key = ui::slot_locking_key(&st.config);
+            if is_unbound_key(&lock_key) || !key_name.eq_ignore_ascii_case(&lock_key) {
+                return Flow::Continue;
+            }
+        }
+        let hovered_pslot = host.screen_menu().and_then(|menu| {
+            let idx = menu.hovered_slot(host)?;
+            let kinds = menu.slot_kinds(host)?;
+            match kinds.get(idx) {
+                Some(MenuSlotKind::Player(pslot)) if *pslot <= 35 => Some(*pslot),
+                _ => None,
+            }
+        });
+        let now_ms = host.millis();
+        let (outcome, play_pling, play_bass) = {
+            let mut st = self.lock_state();
+            if !st.slot_locking.bind_key_held {
+                return Flow::Continue;
+            }
+            let outcome = st.slot_locking.on_lock_key_released(hovered_pslot);
+            if let Some(msg) = slot_locking::format_outcome_message(outcome) {
+                st.pending_slot_lock_msg = Some(msg);
+            }
+            st.flush_if_dirty(host.config_files());
+            let l_sound = st.config.setting_bool("slot_locking", "alert_sound", true);
+            match outcome {
+                LockKeyOutcome::ToggledLock { .. }
+                | LockKeyOutcome::Bound { .. }
+                | LockKeyOutcome::Unbound { .. } => (
+                    outcome,
+                    l_sound && st.slot_locking.should_play_feedback(now_ms),
+                    false,
+                ),
+                LockKeyOutcome::InvalidBindPair => (
+                    outcome,
+                    false,
+                    l_sound && st.slot_locking.should_play_feedback(now_ms),
+                ),
+                LockKeyOutcome::None => (outcome, false, false),
+            }
+        };
+        if play_pling {
+            let _ = host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.pling"), 0);
+        } else if play_bass {
+            let _ = host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.bass"), 0);
+        }
+        if outcome != LockKeyOutcome::None {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn handle_protect_hovered_slot(
+        &self,
+        host: &dyn ClientHost,
+        key_name: &str,
+        repeat: bool,
+    ) -> Flow {
+        let matches_key = {
+            let st = self.lock_state();
+            if st.config.module_enabled("protect_item", false) && !st.item_list.search_focused {
+                let protect_key = ui::protect_item_key(&st.config);
+                !is_unbound_key(&protect_key) && key_name.eq_ignore_ascii_case(&protect_key)
+            } else {
+                false
+            }
+        };
+        if !matches_key {
+            return Flow::Continue;
+        }
+        let Some(menu) = host.screen_menu() else {
+            return Flow::Continue;
+        };
+        let Some(hovered_idx) = menu.hovered_slot(host) else {
+            return Flow::Continue;
+        };
+        let Some(stack) = menu.slot(host, hovered_idx).flatten() else {
+            return Flow::Continue;
+        };
+        if repeat {
+            return Flow::Cancel;
+        }
+        let uuid = skyblock_custom_data_string(&stack, "uuid").filter(|s| !s.trim().is_empty());
+        let sb_id = skyblock_item_id(&stack).filter(|s| !s.trim().is_empty());
+        let name = item_hover_name_plain(&stack, host);
+        let now_ms = host.millis();
+        let (play_pling, play_bass) = {
+            let mut st = self.lock_state();
+            let p_sound = st.config.setting_bool("protect_item", "alert_sound", true);
+            if let Some(u) = uuid {
+                let added = st.protect_item.toggle_uuid(&u);
+                st.pending_slot_lock_msg = Some(if added {
+                    format!("Feet: Protected {name}.")
+                } else {
+                    format!("Feet: Unprotected {name}.")
+                });
+                st.flush_if_dirty(host.config_files());
+                (p_sound && st.protect_item.should_play_feedback(now_ms), false)
+            } else if let Some(id) = sb_id {
+                let upper = id.to_ascii_uppercase();
+                let added = st.protect_item.toggle_id(&upper);
+                st.pending_slot_lock_msg = Some(if added {
+                    format!("Feet: Protected {name} ({upper}).")
+                } else {
+                    format!("Feet: Unprotected {name} ({upper}).")
+                });
+                st.flush_if_dirty(host.config_files());
+                (p_sound && st.protect_item.should_play_feedback(now_ms), false)
+            } else {
+                st.pending_slot_lock_msg =
+                    Some("Feet: Item has no SkyBlock UUID or ID.".to_owned());
+                (false, p_sound && st.protect_item.should_play_feedback(now_ms))
+            }
+        };
+        if play_pling {
+            let _ = host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.pling"), 0);
+        } else if play_bass {
+            let _ = host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.bass"), 0);
+        }
+        Flow::Cancel
+    }
+
+    fn handle_pack_disabler_whitelist_hovered(
+        &self,
+        host: &dyn ClientHost,
+        key_name: &str,
+        repeat: bool,
+    ) -> Flow {
+        let matches_key = {
+            let st = self.lock_state();
+            if st.config.module_enabled("pack_disabler", false) && !st.item_list.search_focused {
+                let wl_key = ui::pack_disabler_whitelist_key(&st.config);
+                !is_unbound_key(&wl_key) && key_name.eq_ignore_ascii_case(&wl_key)
+            } else {
+                false
+            }
+        };
+        if !matches_key {
+            return Flow::Continue;
+        }
+        let Some(menu) = host.screen_menu() else {
+            return Flow::Continue;
+        };
+        let Some(hovered_idx) = menu.hovered_slot(host) else {
+            return Flow::Continue;
+        };
+        let Some(stack) = menu.slot(host, hovered_idx).flatten() else {
+            return Flow::Continue;
+        };
+        if repeat {
+            return Flow::Cancel;
+        }
+        let sb_id = skyblock_item_id(&stack).filter(|s| !s.trim().is_empty());
+        let (play_pling, play_bass) = {
+            let mut st = self.lock_state();
+            if let Some(id) = sb_id {
+                if let Some((norm, added)) = st.pack_disabler.toggle_whitelist(&id) {
+                    st.pending_slot_lock_msg = Some(if added {
+                        format!("Feet: PackDisabler whitelisted {norm}.")
+                    } else {
+                        format!("Feet: PackDisabler removed {norm} from whitelist.")
+                    });
+                    st.flush_if_dirty(host.config_files());
+                    (true, false)
+                } else {
+                    (false, true)
+                }
+            } else {
+                st.pending_slot_lock_msg =
+                    Some("Feet: Item has no SkyBlock ID to whitelist.".to_owned());
+                (false, true)
+            }
+        };
+        if play_pling {
+            let _ = host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.pling"), 0);
+        } else if play_bass {
+            let _ = host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.bass"), 0);
+        }
+        Flow::Cancel
+    }
+}
+
+fn is_stack_protected(st: &RuntimeState, stack: &mod_api::ItemStack) -> bool {
+    let uuid = skyblock_custom_data_string(stack, "uuid");
+    let sb_id = skyblock_item_id(stack);
+    st.protect_item.is_protected(uuid.as_deref(), sb_id.as_deref())
+}
+
+fn resolve_vanilla_drop_and_hotbar(host: &dyn ClientHost) -> (String, [String; 9]) {
+    let mut drop_key = "key.keyboard.q".to_owned();
+    let mut hotbar_keys: [String; 9] = [
+        "key.keyboard.1".to_owned(),
+        "key.keyboard.2".to_owned(),
+        "key.keyboard.3".to_owned(),
+        "key.keyboard.4".to_owned(),
+        "key.keyboard.5".to_owned(),
+        "key.keyboard.6".to_owned(),
+        "key.keyboard.7".to_owned(),
+        "key.keyboard.8".to_owned(),
+        "key.keyboard.9".to_owned(),
+    ];
+    for kb in host.all_keybinds() {
+        if !kb.owner.is_empty() {
+            continue;
+        }
+        if kb.id == "key.drop" {
+            drop_key = kb.key;
+        } else if let Some(rest) = kb.id.strip_prefix("key.hotbar.")
+            && let Ok(num) = rest.parse::<usize>()
+            && (1..=9).contains(&num)
+        {
+            hotbar_keys[num - 1] = kb.key;
+        }
+    }
+    (drop_key, hotbar_keys)
+}
+
+fn draw_rarity_slot(
+    draw: &mut dyn DrawContext,
+    rect: [f32; 4],
+    rarity: SkyBlockRarity,
+    outline_alpha: f32,
+    fill_alpha: f32,
+    thickness: f32,
+) {
+    let [x, y, w, h] = rect;
+    if fill_alpha > 0.001 {
+        draw.fill(rect, rarity.argb(fill_alpha));
+    }
+    if outline_alpha > 0.001 {
+        let color = rarity.argb(outline_alpha);
+        let t = thickness.max(0.5);
+        draw.fill([x, y, w, t], color);
+        draw.fill([x, y + h - t, w, t], color);
+        draw.fill([x, y + t, t, (h - t * 2.0).max(0.0)], color);
+        draw.fill([x + w - t, y + t, t, (h - t * 2.0).max(0.0)], color);
+    }
+}
+
+fn collect_container_slots(
+    host: &dyn ClientHost,
+    menu: &mod_api::MenuRef,
+) -> Vec<ContainerSlotInfo> {
+    let count = menu.slot_count(host).unwrap_or(0);
+    let kinds = menu.slot_kinds(host).unwrap_or_default();
+    let mut out = Vec::new();
+    for idx in 0..count {
+        if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
+            continue;
+        }
+        if let Some(Some(stack)) = menu.slot(host, idx) {
+            out.push(ContainerSlotInfo {
+                slot: idx,
+                name: item_hover_name_plain(&stack, host),
+            });
+        }
+    }
+    out
 }
 
 #[mod_api::horizon_mod]
@@ -976,6 +1656,29 @@ impl Hooks for Feet {
             "feet kuudra shitter remove <name:word>",
             "feet kuudra shitter add <name:word>",
             "feet kuudra shitter add <name:word> <reason:text>",
+            "feet protect",
+            "feet protect id",
+            "feet protect id <item:word>",
+            "feet protect list",
+            "feet protect clear",
+            "feet ks",
+            "feet ks list",
+            "feet ks add <key:word> <command:text>",
+            "feet ks remove <key:word>",
+            "feet ks toggle <key:word>",
+            "feet ks clear",
+            "feet ks reset",
+            "feet keyshortcuts",
+            "feet keyshortcuts list",
+            "feet keyshortcuts add <key:word> <command:text>",
+            "feet keyshortcuts remove <key:word>",
+            "feet keyshortcuts toggle <key:word>",
+            "feet keyshortcuts clear",
+            "feet keyshortcuts reset",
+            "feet loadout",
+            "feet loadout list",
+            "feet loadout bind <target:word> <key:word>",
+            "feet loadout reset",
             "feet help",
         ] {
             event.commands.push(Command::new(spec));
@@ -1262,6 +1965,267 @@ impl Hooks for Feet {
                     };
                     (Some(msg), Vec::new())
                 }
+                FeetCommand::ProtectToggleHeld => {
+                    let msg = match host.local_held_stack(Hand::Main) {
+                        Some(stack) => match skyblock_custom_data_string(&stack, "uuid") {
+                            Some(uuid) => {
+                                let name = item_hover_name_plain(&stack, host);
+                                let added = st.protect_item.toggle_uuid(&uuid);
+                                st.flush_if_dirty(files);
+                                if added {
+                                    format!("Protected item: {name} ({uuid})")
+                                } else {
+                                    format!("Unprotected item: {name} ({uuid})")
+                                }
+                            }
+                            None => "Held item has no SkyBlock UUID; use /feet protect id.".to_owned(),
+                        },
+                        None => "Hold an item to protect it.".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::ProtectToggleId(explicit_id) => {
+                    let target = explicit_id.or_else(|| {
+                        host.local_held_stack(Hand::Main)
+                            .and_then(|s| skyblock_item_id(&s))
+                    });
+                    let msg = match target {
+                        Some(id) => {
+                            let added = st.protect_item.toggle_id(&id);
+                            st.flush_if_dirty(files);
+                            let upper = id.to_ascii_uppercase();
+                            if added {
+                                format!("Protected item ID: {upper}")
+                            } else {
+                                format!("Unprotected item ID: {upper}")
+                            }
+                        }
+                        None => "Hold a SkyBlock item or pass an ID: /feet protect id <ID>.".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::ProtectList => {
+                    let uuids = st.protect_item.uuids.len();
+                    let ids = st.protect_item.ids.len();
+                    let msg = if uuids == 0 && ids == 0 {
+                        "Protected items list is empty.".to_owned()
+                    } else if ids == 0 {
+                        format!("Protected: {uuids} UUID(s), 0 ID(s).")
+                    } else {
+                        let list = st.protect_item.ids.iter().cloned().collect::<Vec<_>>().join(", ");
+                        format!("Protected: {uuids} UUID(s), {ids} ID(s) [{list}].")
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::ProtectClear => {
+                    let count = st.protect_item.clear();
+                    st.flush_if_dirty(files);
+                    (
+                        Some(format!("Cleared {count} protected item entry/entries.")),
+                        Vec::new(),
+                    )
+                }
+                FeetCommand::KeyShortcutsList => {
+                    let enabled = st.config.module_enabled("key_shortcuts", false);
+                    let state_str = if enabled { "ON" } else { "OFF" };
+                    let mut lines = vec![format!(
+                        "Key Shortcuts [{state_str}] ({} bound):",
+                        st.key_shortcuts.entries.len()
+                    )];
+                    for (i, e) in st.key_shortcuts.entries.iter().enumerate() {
+                        let flag = if e.enabled { "" } else { " [off]" };
+                        lines.push(format!(
+                            "  {}. {} -> {}{flag}",
+                            i + 1,
+                            display_key_label(&e.key),
+                            e.command
+                        ));
+                    }
+                    (Some(lines.join("\n")), Vec::new())
+                }
+                FeetCommand::KeyShortcutsAdd { key, command } => {
+                    match st.key_shortcuts.add_or_replace(&key, &command) {
+                        Ok(entry) => {
+                            st.flush_if_dirty(files);
+                            (
+                                Some(format!(
+                                    "Shortcut set: {} -> {}",
+                                    display_key_label(&entry.key),
+                                    entry.command
+                                )),
+                                Vec::new(),
+                            )
+                        }
+                        Err(err) => (Some(err), Vec::new()),
+                    }
+                }
+                FeetCommand::KeyShortcutsRemove(target) => {
+                    let msg = match st.key_shortcuts.remove_by_key_or_index(&target) {
+                        Some(removed) => {
+                            st.flush_if_dirty(files);
+                            format!(
+                                "Removed shortcut: {} -> {}",
+                                display_key_label(&removed.key),
+                                removed.command
+                            )
+                        }
+                        None => format!("No shortcut matched '{target}'."),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::KeyShortcutsToggle(target) => {
+                    let msg = match st.key_shortcuts.toggle_by_key_or_index(&target) {
+                        Some(toggled) => {
+                            st.flush_if_dirty(files);
+                            let label = if toggled.enabled { "ON" } else { "OFF" };
+                            format!(
+                                "Shortcut {} ({}) is now {label}.",
+                                display_key_label(&toggled.key),
+                                toggled.command
+                            )
+                        }
+                        None => format!("No shortcut matched '{target}'."),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::KeyShortcutsClear => {
+                    let count = st.key_shortcuts.clear();
+                    st.flush_if_dirty(files);
+                    (Some(format!("Cleared {count} key shortcut(s).")), Vec::new())
+                }
+                FeetCommand::KeyShortcutsReset => {
+                    st.key_shortcuts.reset_defaults();
+                    st.flush_if_dirty(files);
+                    (
+                        Some("Reset Key Shortcuts to dungeon 26.3 defaults (6 entries).".to_owned()),
+                        Vec::new(),
+                    )
+                }
+                FeetCommand::LoadoutList => {
+                    let enabled = st.config.module_enabled("loadout_keybinds", false);
+                    let state_str = if enabled { "ON" } else { "OFF" };
+                    let cfg = &st.loadout_keybinds.config;
+                    let mut lines = vec![format!(
+                        "Loadout Keybinds [{state_str}] | Prev: {} | Next: {}",
+                        display_key_label(&cfg.previous_page),
+                        display_key_label(&cfg.next_page)
+                    )];
+                    let pairs: Vec<String> = cfg
+                        .slots
+                        .iter()
+                        .enumerate()
+                        .map(|(i, k)| format!("{}:{}", i + 1, display_key_label(k)))
+                        .collect();
+                    lines.push(format!("  {}", pairs.join("  ")));
+                    (Some(lines.join("\n")), Vec::new())
+                }
+                FeetCommand::LoadoutBind { target, key } => {
+                    match st.loadout_keybinds.set_binding(&target, &key) {
+                        Ok(()) => {
+                            st.flush_if_dirty(files);
+                            (
+                                Some(format!("Bound loadout '{target}' to '{key}'.")),
+                                Vec::new(),
+                            )
+                        }
+                        Err(err) => (Some(err), Vec::new()),
+                    }
+                }
+                FeetCommand::LoadoutReset => {
+                    st.loadout_keybinds.reset_defaults();
+                    st.flush_if_dirty(files);
+                    (
+                        Some("Reset Loadout Keybinds to Odin defaults.".to_owned()),
+                        Vec::new(),
+                    )
+                }
+                FeetCommand::PackDisablerOpen => {
+                    st.pending_open = Some((ActiveScreen::PackDisabler, 5));
+                    (None, Vec::new())
+                }
+                FeetCommand::PackDisablerWhitelistList => {
+                    let count = st.pack_disabler.whitelist.len();
+                    let msg = if count == 0 {
+                        "PackDisabler whitelist is empty.".to_owned()
+                    } else {
+                        format!(
+                            "PackDisabler whitelist ({count}): {}",
+                            st.pack_disabler.whitelist.join(", ")
+                        )
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::PackDisablerWhitelistAdd(id_opt) => {
+                    let target_id = id_opt.or_else(|| {
+                        host.local_held_stack(Hand::Main)
+                            .and_then(|s| skyblock_item_id(&s))
+                    });
+                    let msg = match target_id {
+                        Some(id) => {
+                            let norm = id.trim().to_ascii_uppercase();
+                            if st.pack_disabler.add_whitelist(&norm) {
+                                st.flush_if_dirty(files);
+                                format!("PackDisabler whitelisted: {norm}")
+                            } else {
+                                format!("PackDisabler already whitelisted: {norm}")
+                            }
+                        }
+                        None => "Hold a SkyBlock item or pass an ID: /feet pd whitelist add <ID>".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::PackDisablerWhitelistRemove(id) => {
+                    let msg = if st.pack_disabler.remove_whitelist(&id) {
+                        st.flush_if_dirty(files);
+                        format!("PackDisabler removed from whitelist: {}", id.to_ascii_uppercase())
+                    } else {
+                        format!("PackDisabler whitelist does not contain '{}'.", id)
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::PackDisablerReplace {
+                    target_key,
+                    target_item,
+                    extra,
+                } => {
+                    let kind = if target_key.contains('-') && target_key.len() >= 32 {
+                        ReplaceMatchKind::Uuid
+                    } else {
+                        ReplaceMatchKind::SkyBlockId
+                    };
+                    let (skull, model) = if extra.contains(':')
+                        && !extra.starts_with("http://")
+                        && !extra.starts_with("https://")
+                    {
+                        ("", extra.as_str())
+                    } else {
+                        (extra.as_str(), "")
+                    };
+                    let msg = match st.pack_disabler.upsert_replacement(
+                        kind,
+                        &target_key,
+                        &target_item,
+                        skull,
+                        model,
+                    ) {
+                        Some(_) => {
+                            st.flush_if_dirty(files);
+                            format!("PackDisabler replacement set: {target_key} -> {target_item}")
+                        }
+                        None => "Invalid replacement arguments.".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::PackDisablerClear => {
+                    let (w, r) = st.pack_disabler.clear_all();
+                    st.flush_if_dirty(files);
+                    (
+                        Some(format!(
+                            "Cleared {w} whitelisted ID(s) and {r} replacement rule(s)."
+                        )),
+                        Vec::new(),
+                    )
+                }
                 FeetCommand::NavOpen => {
                     let count = st
                         .navigation
@@ -1381,7 +2345,7 @@ impl Hooks for Feet {
                     (Some(msg), Vec::new())
                 }
                 FeetCommand::Help => (
-                    Some("Usage: /feet [gui|hud|status|prices|toggle <module>|pcmd|corpse reset <session|alltime>|routes reload|enigma <mark|reset>|help] | /fnav".to_owned()),
+                    Some("Usage: /feet [gui|hud|status|prices|toggle <module>|ks|loadout|protect|pcmd|corpse reset <session|alltime>|routes reload|enigma <mark|reset>|help] | /fnav".to_owned()),
                     Vec::new(),
                 ),
             }
@@ -1431,6 +2395,10 @@ impl Hooks for Feet {
         st.ragnarock.reset_level();
         st.corpse_profit.clear_capture();
         st.reset_kuudra_transient_state();
+        st.slot_locking.on_screen_closed();
+        if st.config.module_enabled("full_bright", false) {
+            st.applied_fullbright = None;
+        }
         st.etherwarp_hit = None;
         st.route_guide.reset_level();
         st.navigation.reset_world();
@@ -1457,6 +2425,7 @@ impl Hooks for Feet {
         st.location.reset_on_level_load(is_sp);
         st.corpse_profit.clear_capture();
         st.reset_kuudra_transient_state();
+        st.slot_locking.on_screen_closed();
         st.session_dirty = true;
     }
 
@@ -1636,42 +2605,241 @@ impl Hooks for Feet {
         host: &mut dyn ClientHost,
         event: &mut ContainerMouseInputPreEvent,
     ) -> Flow {
-        if !self.kuudra_qol_in_kuudra.load(Ordering::Acquire) {
+        let kuudra_qol_active = self.kuudra_qol_in_kuudra.load(Ordering::Acquire);
+        let protect_active = self.protect_item_en.load(Ordering::Acquire);
+        let lock_active = self.slot_locking_en.load(Ordering::Acquire);
+        if !kuudra_qol_active && !protect_active && !lock_active {
             return Flow::Continue;
         }
-        let ContainerMouseInput::Button {
-            button,
-            pressed: true,
-        } = event.input
-        else {
-            return Flow::Continue;
-        };
-        let hovered = event.menu.hovered_slot(host);
-        let (block_menu, middle_click, phase) = {
-            let st = self.lock_state();
-            if !st.config.module_enabled("kuudra_qol", false) {
+        let button = match event.input {
+            ContainerMouseInput::Button {
+                button,
+                pressed: true,
+            } => button,
+            ContainerMouseInput::Drag { button: 0, .. } => {
+                if !lock_active {
+                    return Flow::Continue;
+                }
+                let st = self.lock_state();
+                if st.config.module_enabled("slot_locking", false)
+                    && st.config.setting_bool("slot_locking", "enable_binding", true)
+                    && st.slot_locking.bind_key_held
+                {
+                    return Flow::Cancel;
+                }
                 return Flow::Continue;
             }
-            (
-                st.config.setting_bool("kuudra_qol", "block_menu_slot", false),
-                st.config
-                    .setting_bool("kuudra_qol", "middle_click_shop", false),
-                st.kuudra_run.phase,
-            )
+            ContainerMouseInput::Button {
+                button: 0,
+                pressed: false,
+            } => {
+                if !lock_active {
+                    return Flow::Continue;
+                }
+                let hovered = event.menu.hovered_slot(host);
+                let kinds = event.menu.slot_kinds(host);
+                let hovered_pslot = hovered.and_then(|idx| {
+                    kinds.as_ref().and_then(|k| match k.get(idx) {
+                        Some(MenuSlotKind::Player(pslot)) if *pslot <= 35 => Some(*pslot),
+                        _ => None,
+                    })
+                });
+                let now_ms = host.millis();
+                let (cancel, play_pling, play_bass, msg) = {
+                    let mut st = self.lock_state();
+                    let l_en = st.config.module_enabled("slot_locking", false);
+                    let l_bind =
+                        l_en && st.config.setting_bool("slot_locking", "enable_binding", true);
+                    if !l_bind || !st.slot_locking.bind_key_held {
+                        return Flow::Continue;
+                    }
+                    let l_sound = st.config.setting_bool("slot_locking", "alert_sound", true);
+                    let mut pling = false;
+                    let mut bass = false;
+                    let mut msg = None;
+                    if let Some(pslot) = hovered_pslot
+                        && st.slot_locking.drag_origin.is_some_and(|o| o != pslot)
+                    {
+                        let outcome = st.slot_locking.on_click_while_holding_lock(pslot);
+                        st.flush_if_dirty(host.config_files());
+                        msg = slot_locking::format_outcome_message(outcome);
+                        match outcome {
+                            LockKeyOutcome::Bound { .. } | LockKeyOutcome::Unbound { .. } => {
+                                if l_sound && st.slot_locking.should_play_feedback(now_ms) {
+                                    pling = true;
+                                }
+                            }
+                            LockKeyOutcome::InvalidBindPair => {
+                                if l_sound && st.slot_locking.should_play_feedback(now_ms) {
+                                    bass = true;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    (true, pling, bass, msg)
+                };
+                if play_pling {
+                    let _ =
+                        host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.pling"), 0);
+                } else if play_bass {
+                    let _ =
+                        host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.bass"), 0);
+                }
+                if let Some(text) = msg {
+                    let _ = host.chat_line(Text::literal(text));
+                }
+                return if cancel {
+                    Flow::Cancel
+                } else {
+                    Flow::Continue
+                };
+            }
+            _ => return Flow::Continue,
         };
-        if block_menu
-            && let Some(idx) = hovered
-            && let Some(kinds) = event.menu.slot_kinds(host)
-            && let Some(MenuSlotKind::Player(pslot)) = kinds.get(idx)
-            && qol::should_block_menu_slot(true, phase, *pslot as usize)
+        let hovered = event.menu.hovered_slot(host);
+        let kinds = event.menu.slot_kinds(host);
+        let hovered_pslot = hovered.and_then(|idx| {
+            kinds.as_ref().and_then(|k| match k.get(idx) {
+                Some(MenuSlotKind::Player(pslot)) if *pslot <= 35 => Some(*pslot),
+                _ => None,
+            })
+        });
+        let hovered_stack = hovered.and_then(|idx| event.menu.slot(host, idx).flatten());
+        let carried_stack = event.menu.carried(host).flatten();
+        let screen_title = host.screen_title().unwrap_or_default();
+        let now_ms = host.millis();
+
+        let mut feedback_sound = false;
+        let mut feedback_pling = false;
+        let mut feedback_msg: Option<String> = None;
+        let mut bind_swap: Option<(usize, u8)> = None;
+        let mut should_cancel = false;
+        let mut do_middle_click = false;
+
         {
+            let mut st = self.lock_state();
+            let p_en = st.config.module_enabled("protect_item", false);
+            let p_drop = p_en && st.config.setting_bool("protect_item", "block_drop", true);
+            let p_menus = p_en && st.config.setting_bool("protect_item", "block_menus", true);
+            let p_sound = p_en && st.config.setting_bool("protect_item", "alert_sound", true);
+            let l_en = st.config.module_enabled("slot_locking", false);
+            let l_bind = l_en && st.config.setting_bool("slot_locking", "enable_binding", true);
+            let l_sound = l_en && st.config.setting_bool("slot_locking", "alert_sound", true);
+            let q_en = kuudra_qol_active && st.config.module_enabled("kuudra_qol", false);
+            let q_block_menu = q_en && st.config.setting_bool("kuudra_qol", "block_menu_slot", false);
+            let q_mid = q_en && st.config.setting_bool("kuudra_qol", "middle_click_shop", false);
+            let phase = st.kuudra_run.phase;
+
+            if l_bind && button == 0 && st.slot_locking.bind_key_held {
+                if let Some(pslot) = hovered_pslot {
+                    let outcome = st.slot_locking.on_click_while_holding_lock(pslot);
+                    st.flush_if_dirty(host.config_files());
+                    feedback_msg = slot_locking::format_outcome_message(outcome);
+                    match outcome {
+                        LockKeyOutcome::Bound { .. } | LockKeyOutcome::Unbound { .. } => {
+                            if l_sound && st.slot_locking.should_play_feedback(now_ms) {
+                                feedback_pling = true;
+                            }
+                        }
+                        LockKeyOutcome::InvalidBindPair => {
+                            if l_sound && st.slot_locking.should_play_feedback(now_ms) {
+                                feedback_sound = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                should_cancel = true;
+            } else if p_drop
+                && hovered.is_none()
+                && carried_stack
+                    .as_ref()
+                    .is_some_and(|s| is_stack_protected(&st, s))
+            {
+                if p_sound && st.protect_item.should_play_feedback(now_ms) {
+                    feedback_sound = true;
+                }
+                should_cancel = true;
+            } else if p_menus && is_dangerous_menu_title(&screen_title) {
+                let hovered_prot = hovered_stack
+                    .as_ref()
+                    .is_some_and(|s| is_stack_protected(&st, s));
+                let placing_prot_into_container = hovered.is_some()
+                    && hovered_pslot.is_none()
+                    && carried_stack
+                        .as_ref()
+                        .is_some_and(|s| is_stack_protected(&st, s));
+                if hovered_prot || placing_prot_into_container {
+                    if p_sound && st.protect_item.should_play_feedback(now_ms) {
+                        feedback_sound = true;
+                    }
+                    should_cancel = true;
+                }
+            }
+            if !should_cancel
+                && q_block_menu
+                && let Some(pslot) = hovered_pslot
+                && qol::should_block_menu_slot(true, phase, pslot as usize)
+            {
+                should_cancel = true;
+            }
+            if !should_cancel
+                && l_bind
+                && button == 0
+                && (event.modifiers & 1) != 0
+                && let Some(pslot) = hovered_pslot
+                && let Some((inv_pslot, hotbar_idx)) = st.slot_locking.swap_pair_for(pslot)
+                && let Some(inv_menu_idx) = kinds.as_ref().and_then(|k| {
+                    k.iter()
+                        .position(|kind| matches!(kind, MenuSlotKind::Player(s) if *s == inv_pslot))
+                })
+            {
+                bind_swap = Some((inv_menu_idx, hotbar_idx));
+                should_cancel = true;
+            }
+            if !should_cancel
+                && l_en
+                && let Some(pslot) = hovered_pslot
+                && st.slot_locking.is_locked(pslot)
+            {
+                if l_sound && st.slot_locking.should_play_feedback(now_ms) {
+                    feedback_sound = true;
+                }
+                should_cancel = true;
+            }
+            if !should_cancel
+                && q_mid
+                && button == 0
+                && (screen_title.contains("Perk") || screen_title.contains("Shop"))
+                && hovered.is_some()
+            {
+                do_middle_click = true;
+            }
+        }
+
+        if let Some((slot, hotbar)) = bind_swap {
+            let _ = event.menu.click(
+                host,
+                &[MenuClick::Swap {
+                    slot,
+                    with: SwapWith::Hotbar(hotbar),
+                }],
+            );
             return Flow::Cancel;
         }
-        if middle_click
-            && button == 0
-            && host
-                .screen_title()
-                .is_some_and(|t| t.contains("Perk") || t.contains("Shop"))
+        if feedback_pling {
+            let _ = host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.pling"), 0);
+        } else if feedback_sound {
+            let _ = host.play_local_sound(&SoundPlay::ui("minecraft:block.note_block.bass"), 0);
+        }
+        if let Some(msg) = feedback_msg {
+            let _ = host.chat_line(Text::literal(msg));
+        }
+        if should_cancel {
+            return Flow::Cancel;
+        }
+        if do_middle_click
             && let Some(slot) = hovered
             && event.menu.click(
                 host,
@@ -1723,7 +2891,7 @@ impl Hooks for Feet {
 
     fn key_mapping_pre(
         &self,
-        _host: &mut dyn ClientHost,
+        host: &mut dyn ClientHost,
         event: &mut KeyMappingPreEvent<'_>,
     ) -> Flow {
         if event.pressed
@@ -1731,6 +2899,44 @@ impl Hooks for Feet {
             && self.kuudra_qol_block_jump.load(Ordering::Acquire)
         {
             return Flow::Cancel;
+        }
+        if event.pressed
+            && event.mapping == "key.drop"
+            && (self.protect_item_en.load(Ordering::Acquire)
+                || self.slot_locking_en.load(Ordering::Acquire))
+        {
+            let held = host.local_held_stack(Hand::Main);
+            let sel = host.local_player().and_then(|p| p.selected_slot(host));
+            let now_ms = host.millis();
+            let (blocked, play_sound) = {
+                let mut st = self.lock_state();
+                let p_drop = st.config.module_enabled("protect_item", false)
+                    && st.config.setting_bool("protect_item", "block_drop", true);
+                let p_sound = st.config.setting_bool("protect_item", "alert_sound", true);
+                let l_drop = st.config.module_enabled("slot_locking", false)
+                    && st.config.setting_bool("slot_locking", "block_drop", true);
+                let l_sound = st.config.setting_bool("slot_locking", "alert_sound", true);
+                if p_drop && held.as_ref().is_some_and(|s| is_stack_protected(&st, s)) {
+                    let s = p_sound && st.protect_item.should_play_feedback(now_ms);
+                    (true, s)
+                } else if l_drop
+                    && sel.is_some_and(|idx| idx <= 8 && st.slot_locking.is_locked(idx as u32))
+                {
+                    let s = l_sound && st.slot_locking.should_play_feedback(now_ms);
+                    (true, s)
+                } else {
+                    (false, false)
+                }
+            };
+            if blocked {
+                if play_sound {
+                    let _ = host.play_local_sound(
+                        &SoundPlay::ui("minecraft:block.note_block.bass"),
+                        0,
+                    );
+                }
+                return Flow::Cancel;
+            }
         }
         Flow::Continue
     }
@@ -1740,6 +2946,9 @@ impl Hooks for Feet {
         _host: &dyn ClientHost,
         event: &mut GuiLayerPreEvent<'_>,
     ) -> Flow {
+        if event.layer == "minecraft:effects" && self.hide_hud_effects.load(Ordering::Acquire) {
+            return Flow::Cancel;
+        }
         if !self.kuudra_qol_in_kuudra.load(Ordering::Acquire) {
             return Flow::Continue;
         }
@@ -1753,6 +2962,29 @@ impl Hooks for Feet {
         } else {
             Flow::Continue
         }
+    }
+
+    fn screen_render_inventory_mob_effects(
+        &self,
+        _host: &dyn ClientHost,
+        _event: &mut ScreenRenderInventoryMobEffectsEvent<'_>,
+    ) -> Flow {
+        if self.hide_inv_effects.load(Ordering::Acquire) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn night_vision_scale(&self, _host: &dyn ClientHost, event: &mut NightVisionScaleEvent) {
+        if self.full_bright_no_flicker.load(Ordering::Acquire) {
+            event.scale = 1.0;
+        }
+    }
+
+    fn client_chat_clear(&self, _host: &mut dyn ClientHost, _event: &mut ClientChatClearEvent) -> Flow {
+        self.lock_state().copy_chat.clear();
+        Flow::Continue
     }
 
     fn client_particle_added(
@@ -1774,13 +3006,40 @@ impl Hooks for Feet {
     }
 
     fn mouse_button_post(&self, host: &mut dyn ClientHost, event: &mut MouseButtonPostEvent) {
-        if !event.pressed || host.screen_title().is_some() || host.mod_screen().is_some() {
+        if !event.pressed
+            || host.current_screen().is_some()
+            || host.mod_screen().is_some()
+            || !host.playing()
+        {
             return;
         }
         let now_ms = host.millis();
-        let mut st = self.lock_state();
-        if st.config.module_enabled("cps_counter", false) {
-            st.cps.on_mouse_click(event.button, now_ms);
+        let shortcut_cmd = {
+            let mut st = self.lock_state();
+            if st.config.module_enabled("cps_counter", false) {
+                st.cps.on_mouse_click(event.button, now_ms);
+            }
+            if st.config.module_enabled("key_shortcuts", false)
+                && let Some(key_name) = mouse_button_to_key_name(event.button)
+            {
+                st.key_shortcuts.trigger_for_key(&key_name, now_ms)
+            } else {
+                None
+            }
+        };
+        if let Some(cmd) = shortcut_cmd {
+            let _ = host.send_chat(&cmd);
+        }
+        if host.key_mapping_matches_mouse(MOD_ID, KEY_OPEN_GUI, event.button, event.modifiers) {
+            self.trigger_open_gui(host);
+            return;
+        }
+        if host.key_mapping_matches_mouse(MOD_ID, KEY_SEND_COORDS, event.button, event.modifiers) {
+            self.trigger_send_coords(host);
+            return;
+        }
+        if host.key_mapping_matches_mouse(MOD_ID, KEY_PCMD_RUN, event.button, event.modifiers) {
+            self.trigger_pcmd_run(host);
         }
     }
 
@@ -1954,18 +3213,38 @@ impl Hooks for Feet {
             }
             if st.config.module_enabled("kuudra_supplies", false) && in_kuudra {
                 let scfg = st.supplies_cfg();
+                let last_pp = st.last_player_pos;
                 let RuntimeState {
                     kuudra_supplies,
+                    kuudra_pearls,
                     kuudra_run,
                     ..
                 } = &mut *st;
-                kuudra_supplies.on_chat(
+                if plain.contains("Head over to the main platform")
+                    && let Some(pp) = last_pp
+                {
+                    kuudra_supplies.lock_pre_spot(pp);
+                }
+                if plain.contains("Not again!")
+                    && let Some(pp) = last_pp
+                {
+                    kuudra_supplies.detect_and_check_no_pre(
+                        pp,
+                        now_ms,
+                        &scfg,
+                        &mut kuudra_run.outbox,
+                        true,
+                    );
+                }
+                if kuudra_supplies.on_chat(
                     &plain,
                     self_name.as_deref(),
                     now_ms,
                     &scfg,
                     &mut kuudra_run.outbox,
-                );
+                ) {
+                    kuudra_pearls.clear_pickup();
+                }
             }
             if st.config.module_enabled("kuudra_p5_timer", false) {
                 st.p5_timer.on_chat(&plain, self_name.as_deref(), in_kuudra);
@@ -2161,10 +3440,25 @@ impl Hooks for Feet {
             send_corpse_report(host, report);
         }
         if cancel_chat {
-            Flow::Cancel
-        } else {
-            Flow::Continue
+            return Flow::Cancel;
         }
+        let record_copy_chat = self.lock_state().config.module_enabled("copy_chat", false);
+        if record_copy_chat {
+            let displayed = host
+                .text_string(event.message)
+                .unwrap_or_else(|_| plain.clone());
+            let chat_opts = host.chat_options();
+            let width_px = copy_chat::chat_width_px(chat_opts.width);
+            let wrapped = host
+                .text_split(event.message, width_px)
+                .map(|v| v.len().max(1))
+                .unwrap_or(1);
+            let clean = strip_control_codes(&displayed).into_owned();
+            self.lock_state()
+                .copy_chat
+                .push_message(clean, displayed, wrapped);
+        }
+        Flow::Continue
     }
 
     fn client_http_response(
@@ -2288,7 +3582,8 @@ impl Hooks for Feet {
             vampire_draw,
             timecharm_draw,
         ) = {
-            let st = self.lock_state();
+            let cam_opt = host.camera();
+            let mut st = self.lock_state();
             let p5_en = st.config.module_enabled("kuudra_p5_timer", false) && st.p5_timer.in_lair();
             let rem_en = st.config.module_enabled("kuudra_reminders", false);
             let peek = p5_en
@@ -2319,6 +3614,7 @@ impl Hooks for Feet {
             };
             let supplies_draw = if st.config.module_enabled("kuudra_supplies", false)
                 && st.location.is_current_area(&[Island::Kuudra])
+                && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Supplies
             {
                 let cfg = st.supplies_cfg();
                 let depth = if cfg.through_walls {
@@ -2327,12 +3623,12 @@ impl Hooks for Feet {
                     WorldDepth::Tested
                 };
                 let crates: Vec<[f64; 3]> = if cfg.beacons {
-                    st.kuudra_supplies
-                        .crates
-                        .iter()
-                        .filter(|c| !c.carried)
-                        .map(|c| c.pos)
-                        .collect()
+                    st.kuudra_supplies.crates.iter().map(|c| c.pos).collect()
+                } else {
+                    Vec::new()
+                };
+                let crate_boxes: Vec<[[f64; 3]; 2]> = if cfg.beacons {
+                    st.kuudra_supplies.crate_hitboxes.clone()
                 } else {
                     Vec::new()
                 };
@@ -2346,18 +3642,26 @@ impl Hooks for Feet {
                 } else {
                     Vec::new()
                 };
-                let drop_offs: Vec<[f64; 3]> = if cfg.beacons {
-                    st.kuudra_waypoints.drop_off.to_vec()
+                let reel_crates: Vec<[f64; 3]> = if cfg.reel_range {
+                    st.kuudra_supplies
+                        .crates
+                        .iter()
+                        .filter(|c| !c.carried)
+                        .map(|c| c.pos)
+                        .collect()
                 } else {
                     Vec::new()
                 };
-                Some((crates, drop_offs, giants, tentacles, depth))
+                let reel_radius = cfg.reel_range_radius;
+                let player_pos = st.last_player_pos;
+                Some((crates, crate_boxes, giants, tentacles, reel_crates, reel_radius, player_pos, depth))
             } else {
                 None
             };
             let pearls_draw = if st.config.module_enabled("kuudra_pearls", false)
                 && st.location.is_current_area(&[Island::Kuudra])
-                && let Some(pp) = st.last_player_pos
+                && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Supplies
+                && let (Some(pp), Some(cam)) = (st.last_player_pos, cam_opt.as_ref())
             {
                 let tw = st
                     .config
@@ -2368,14 +3672,33 @@ impl Hooks for Feet {
                     WorldDepth::Tested
                 };
                 let ping = st.server_metrics.average_ping_ms();
-                let cue = if st
+                let eye = [
+                    cam.position[0],
+                    cam.position[1] + f64::from(cam.eye_height),
+                    cam.position[2],
+                ];
+                let tier = st.kuudra_run.tier;
+                let missing_id = st.kuudra_supplies.missing_pre_id;
+                let (markers, stand_blocks) = if st
                     .config
                     .setting_bool("kuudra_pearls", "pearl_waypoints", true)
                 {
-                    st.kuudra_pearls
-                        .active_pearl_cue(pp, u64::from(ping), &st.kuudra_waypoints)
+                    let RuntimeState {
+                        kuudra_pearls,
+                        kuudra_waypoints,
+                        ..
+                    } = &mut *st;
+                    kuudra_pearls.active_pearl_markers(
+                        pp,
+                        eye,
+                        u64::from(ping),
+                        tier,
+                        missing_id,
+                        kuudra_waypoints,
+                        now_ms,
+                    )
                 } else {
-                    None
+                    (Vec::new(), Vec::new())
                 };
                 let ew: Vec<[f64; 3]> = if st
                     .config
@@ -2387,15 +3710,10 @@ impl Hooks for Feet {
                 } else {
                     Vec::new()
                 };
-                let lines = if st
+                let draw_lines = st
                     .config
-                    .setting_bool("kuudra_pearls", "waypoint_lines", true)
-                {
-                    st.kuudra_pearls.waypoint_lines(pp, cue.as_ref(), &ew)
-                } else {
-                    Vec::new()
-                };
-                Some((cue, ew, lines, depth))
+                    .setting_bool("kuudra_pearls", "waypoint_lines", true);
+                Some((markers, stand_blocks, ew, draw_lines, eye, depth))
             } else {
                 None
             };
@@ -2410,19 +3728,16 @@ impl Hooks for Feet {
                 } else {
                     WorldDepth::Tested
                 };
-                let piles: Vec<([f64; 3], u32)> = if st
+                let piles: Vec<([f64; 3], String, u32)> = if st
                     .config
                     .setting_bool("kuudra_build", "pile_waypoints", true)
                     && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Build
                 {
-                    st.kuudra_waypoints
-                        .piles
+                    st.kuudra_build
+                        .active_piles
                         .iter()
-                        .enumerate()
-                        .filter_map(|(i, &pos)| {
-                            let pct = st.kuudra_build.piles[i].unwrap_or(0.0);
-                            (pct < 100.0).then_some((pos, build::build_pile_color(pct)))
-                        })
+                        .filter(|p| p.pct < 100.0)
+                        .map(|p| (p.pos, format!("{:.0}%", p.pct), build::build_pile_color(p.pct)))
                         .collect()
                 } else {
                     Vec::new()
@@ -2662,7 +3977,7 @@ impl Hooks for Feet {
             let parkour_frames = if st.config.module_enabled("mirrorverse_parkour", false)
                 && st.location.is_current_area(&[Island::Rift])
             {
-                None::<()> // Computed below if needed; keep read lock brief
+                None::<()>
             } else {
                 None
             };
@@ -2746,7 +4061,6 @@ impl Hooks for Feet {
             )
         };
 
-        // Compute Mirrorverse Parkour frames cleanly if enabled in Rift.
         let parkour_draw = {
             let mut st = self.lock_state();
             if st.config.module_enabled("mirrorverse_parkour", false)
@@ -2867,34 +4181,45 @@ impl Hooks for Feet {
                 WorldDepth::Tested,
             );
         }
-        if let Some((crates, drop_offs, giants, tentacles, depth)) = supplies_draw {
+        if let Some((crates, crate_boxes, giants, tentacles, reel_crates, reel_radius, player_pos, depth)) = supplies_draw {
             for pos in crates {
                 let _ = render3d::draw_beacon_beam(
                     event.draw,
                     [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32],
-                    256,
+                    100,
                     0xAA55_FFFF,
                     depth,
                 );
                 let _ = render3d::draw_styled_box(
                     event.draw,
                     Aabb::new(
-                        [pos[0] - 0.6, pos[1] - 0.2, pos[2] - 0.6],
-                        [pos[0] + 0.6, pos[1] + 1.0, pos[2] + 0.6],
+                        [pos[0] - 0.5, pos[1] - 0.5, pos[2] - 0.5],
+                        [pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5],
                     ),
                     0xBB55_FFFF,
                     BoxStyle::FilledOutline,
                     depth,
                 );
             }
-            for pos in drop_offs {
+            for pos in reel_crates {
+                let in_range = player_pos
+                    .is_some_and(|pp| crate_in_reel_range(pp, pos, reel_radius));
+                let col = if in_range { 0xDD55_FF55 } else { 0xCCFF_5555 };
+                let _ = render3d::draw_ring(
+                    event.draw,
+                    [pos[0], pos[1] + 0.15, pos[2]],
+                    reel_radius,
+                    48,
+                    col,
+                    2.0,
+                    depth,
+                );
+            }
+            for bbox in crate_boxes {
                 let _ = render3d::draw_styled_box(
                     event.draw,
-                    Aabb::new(
-                        [pos[0] - 0.5, pos[1] - 0.5, pos[2] - 0.5],
-                        [pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5],
-                    ),
-                    0x6655_FF55,
+                    Aabb::new(bbox[0], bbox[1]),
+                    0xCC55_FF55,
                     BoxStyle::Outline,
                     depth,
                 );
@@ -2921,17 +4246,62 @@ impl Hooks for Feet {
                 );
             }
         }
-        if let Some((cue, ew, lines, depth)) = pearls_draw {
-            if let Some(c) = cue {
+        if let Some((markers, stand_blocks, ew, draw_lines, eye, depth)) = pearls_draw {
+            for m in &markers {
+                let col = if m.ready {
+                    0xFF55_FF55
+                } else {
+                    match m.arc {
+                        features::kuudra::waypoints_data::PearlArcKind::Flat => 0xEE55_FFFF,
+                        features::kuudra::waypoints_data::PearlArcKind::Sky => 0xEEFF_EE55,
+                        features::kuudra::waypoints_data::PearlArcKind::DoubleHigh => 0xEEFF_55FF,
+                    }
+                };
+                let half = 0.14;
                 let _ = render3d::draw_styled_box(
                     event.draw,
                     Aabb::new(
-                        [c.target[0] - 0.45, c.target[1] - 0.45, c.target[2] - 0.45],
-                        [c.target[0] + 0.45, c.target[1] + 0.45, c.target[2] + 0.45],
+                        [
+                            m.render_pos[0] - half,
+                            m.render_pos[1] - half,
+                            m.render_pos[2] - half,
+                        ],
+                        [
+                            m.render_pos[0] + half,
+                            m.render_pos[1] + half,
+                            m.render_pos[2] + half,
+                        ],
                     ),
-                    if c.throw_now { 0xCC55_FF55 } else { 0xCCFF_55FF },
+                    col,
                     BoxStyle::FilledOutline,
-                    depth,
+                    WorldDepth::ThroughWalls,
+                );
+                let text = m.timer_text.as_deref().unwrap_or(&m.label);
+                let _ = render3d::draw_world_text(
+                    event.draw,
+                    [m.render_pos[0], m.render_pos[1] + 0.35, m.render_pos[2]],
+                    text,
+                    col,
+                    1.0,
+                    WorldDepth::ThroughWalls,
+                );
+                if draw_lines {
+                    let _ = render3d::draw_line_strip(
+                        event.draw,
+                        &[eye, m.render_pos],
+                        (col & 0x00FF_FFFF) | 0x5500_0000,
+                        1.5,
+                        depth,
+                    );
+                }
+            }
+            for blk in stand_blocks {
+                let _ = render3d::draw_styled_box(
+                    event.draw,
+                    Aabb::from_block(blk),
+                    0xCC55_FFFF,
+                    BoxStyle::Outline,
+                    WorldDepth::ThroughWalls,
                 );
             }
             for pos in ew {
@@ -2946,27 +4316,32 @@ impl Hooks for Feet {
                     depth,
                 );
             }
-            for (from, to) in lines {
-                let _ = render3d::draw_line_strip(event.draw, &[from, to], 0xAAFF_55FF, 2.0, depth);
-            }
         }
         if let Some((piles, elle, depth)) = build_draw {
-            for (pos, col) in piles {
+            for (pos, label, col) in piles {
                 let _ = render3d::draw_beacon_beam(
                     event.draw,
                     [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32],
-                    256,
+                    25,
                     (col & 0x00FF_FFFF) | 0x8800_0000,
                     depth,
                 );
                 let _ = render3d::draw_styled_box(
                     event.draw,
                     Aabb::new(
-                        [pos[0] - 0.6, pos[1], pos[2] - 0.6],
-                        [pos[0] + 0.6, pos[1] + 1.2, pos[2] + 0.6],
+                        [pos[0] - 0.5, pos[1], pos[2] - 0.5],
+                        [pos[0] + 0.5, pos[1] + 1.0, pos[2] + 0.5],
                     ),
                     (col & 0x00FF_FFFF) | 0xCC00_0000,
                     BoxStyle::FilledOutline,
+                    depth,
+                );
+                let _ = render3d::draw_world_text(
+                    event.draw,
+                    [pos[0], pos[1] + 1.8, pos[2]],
+                    label,
+                    col,
+                    1.2,
                     depth,
                 );
             }
@@ -3336,78 +4711,57 @@ impl Hooks for Feet {
     fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
         if event.action != KeyAction::Press
             || host.mod_screen().is_some()
-            || host.screen_title().is_some()
+            || host.current_screen().is_some()
             || !host.playing()
         {
             return;
         }
+        let shortcut_cmd = {
+            let mut st = self.lock_state();
+            if st.config.module_enabled("key_shortcuts", false) {
+                st.key_shortcuts.trigger_for_key(event.key, host.millis())
+            } else {
+                None
+            }
+        };
+        if let Some(cmd) = shortcut_cmd {
+            let _ = host.send_chat(&cmd);
+        }
         if host.key_mapping_matches(MOD_ID, KEY_OPEN_GUI, event.key, event.modifiers) {
-            let files = host.config_files();
-            {
-                let mut st = self.lock_state();
-                st.ensure_loaded(files);
-                st.active_screen = ActiveScreen::ClickGui;
-                st.pending_close = false;
-            }
-            if !host.mod_screen_open(MOD_ID) {
-                self.lock_state().active_screen = ActiveScreen::None;
-            }
+            self.trigger_open_gui(host);
             return;
         }
 
         if host.key_mapping_matches(MOD_ID, KEY_SEND_COORDS, event.key, event.modifiers) {
-            let (enabled, channel, max_dist) = {
-                let st = self.lock_state();
-                (
-                    st.config.module_enabled("send_coords", false),
-                    SendChatChannel::from_choice(st.config.setting_choice(
-                        "send_coords",
-                        "chat",
-                        3,
-                        0,
-                    )),
-                    st.config
-                        .setting_number("send_coords", "max_distance", 5.0, 300.0, 100.0)
-                        as f32,
-                )
-            };
-            if !enabled {
-                return;
-            }
-            let now_ms = host.millis();
-            let Some(hit) = host.raycast(max_dist) else {
-                let _ = host.chat_line(Text::literal(format!(
-                    "Feet: no block within {} blocks.",
-                    max_dist as i32
-                )));
-                return;
-            };
-            let cmd = self.lock_state().send_coords.try_build_command(
-                channel,
-                [hit.block_x, hit.block_y, hit.block_z],
-                now_ms,
-            );
-            if let Some(msg) = cmd {
-                let _ = host.send_chat(&msg);
-            }
+            self.trigger_send_coords(host);
             return;
         }
 
         if host.key_mapping_matches(MOD_ID, KEY_PCMD_RUN, event.key, event.modifiers) {
-            let now_ms = host.millis();
-            let actions = {
-                let mut st = self.lock_state();
-                if !st.config.module_enabled("party_commands", false) {
-                    return;
-                }
-                let cfg = st.party_cmd_cfg();
-                st.party_commands.run_newest(&cfg, now_ms)
-            };
-            dispatch_party_cmd_actions(host, actions);
+            self.trigger_pcmd_run(host);
         }
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
+        let keybind_updates = {
+            let mut st = self.lock_state();
+            if !st.config_loaded || !st.pack_disabler.loaded {
+                st.ensure_loaded(host.config_files());
+            }
+            if st.pending_keybind_updates.is_empty() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut st.pending_keybind_updates)
+            }
+        };
+        for (mapping_id, key) in keybind_updates {
+            let horizon_key = if is_unbound_key(&key) {
+                "key.keyboard.unknown"
+            } else {
+                key.as_str()
+            };
+            let _ = host.set_keybind(MOD_ID, mapping_id, horizon_key, 0);
+        }
         let playing = host.playing();
         let now_ms = host.millis();
         let should_sync_session = {
@@ -3428,7 +4782,6 @@ impl Hooks for Feet {
 
         let fresh_snapshot = should_sync_session.then(|| read_session_snapshot(host));
 
-        // Process Ragnarock sound & held-weapon strength cache.
         let sound_fired = self.ragnarock_sound_pending.swap(false, Ordering::AcqRel);
         let rag_enabled = self.lock_state().config.module_enabled("ragnarock", false);
         let held_rag_strength = if rag_enabled && playing {
@@ -3440,7 +4793,6 @@ impl Hooks for Feet {
             None
         };
 
-        // Scan Superpairs container for Ultra Rare Book Alert.
         let ultra_rare_enabled = {
             let st = self.lock_state();
             st.config.module_enabled("ultra_rare_book_alert", false)
@@ -3487,7 +4839,6 @@ impl Hooks for Feet {
             None
         };
 
-        // Phase 3 Kuudra per-tick updates (only allocates/scans when enabled & playing).
         let (
             armor_en,
             p5_en,
@@ -3495,6 +4846,7 @@ impl Hooks for Feet {
             hit_en,
             sup_en,
             build_en,
+            pearls_en,
             qol_en,
             block_boss_jump_en,
             kuudra_phase,
@@ -3509,6 +4861,7 @@ impl Hooks for Feet {
                 st.config.module_enabled("kuudra_hit_indicator", false),
                 st.config.module_enabled("kuudra_supplies", false),
                 st.config.module_enabled("kuudra_build", false),
+                st.config.module_enabled("kuudra_pearls", false),
                 st.config.module_enabled("kuudra_qol", false),
                 st.config.setting_bool("kuudra_qol", "block_boss_jump", false),
                 st.kuudra_run.phase,
@@ -3556,7 +4909,7 @@ impl Hooks for Feet {
             None
         };
 
-        let player_pos = if playing && (p5_en || rem_en || hit_en || sup_en || build_en || qol_en) {
+        let player_pos = if playing && (p5_en || rem_en || hit_en || sup_en || build_en || pearls_en || qol_en) {
             host.local_player().and_then(|p| p.entity().position(host))
         } else {
             None
@@ -3654,7 +5007,7 @@ impl Hooks for Feet {
         };
 
         let files = host.config_files();
-        let (rag_actions, pcmd_send, hit_actions, danger_sound, close_server_screen, shop_click_slot) = {
+        let (rag_actions, pcmd_send, hit_actions, danger_sound, close_server_screen, shop_click_slot, loadout_click_slot, bob_sync, fb_sync) = {
             let mut st = self.lock_state();
             st.ensure_loaded(files);
             if let Some(snap) = fresh_snapshot {
@@ -3727,8 +5080,59 @@ impl Hooks for Feet {
                 st.kuudra_requeue.on_party_leave();
             }
             let qol_active = in_kuudra_area && qol_en;
+            let in_world = host.client_session().client_level().is_some();
             self.kuudra_qol_in_kuudra
                 .store(qol_active, Ordering::Release);
+            self.protect_item_en.store(
+                in_world && st.config.module_enabled("protect_item", false),
+                Ordering::Release,
+            );
+            self.slot_locking_en.store(
+                in_world && st.config.module_enabled("slot_locking", false),
+                Ordering::Release,
+            );
+            let hide_eff_en = st.config.module_enabled("hide_effects", false);
+            self.hide_inv_effects.store(
+                hide_eff_en && st.config.setting_bool("hide_effects", "hide_inventory", true),
+                Ordering::Release,
+            );
+            self.hide_hud_effects.store(
+                hide_eff_en && st.config.setting_bool("hide_effects", "hide_hud", true),
+                Ordering::Release,
+            );
+            let fb_en = st.config.module_enabled("full_bright", false);
+            let fb_max_b = st.config.setting_bool("full_bright", "max_brightness", true);
+            self.full_bright_no_flicker.store(
+                fb_en && st.config.setting_bool("full_bright", "no_nv_flicker", true),
+                Ordering::Release,
+            );
+            let vb_en = st.config.module_enabled("view_bobbing", false);
+            let vb_desired =
+                st.config.setting_choice("view_bobbing", "mode", 2, 0) == 1;
+            let bob_sync = if vb_en {
+                if st.applied_view_bobbing != Some(vb_desired) {
+                    st.applied_view_bobbing = Some(vb_desired);
+                    Some((true, vb_desired))
+                } else {
+                    None
+                }
+            } else if st.applied_view_bobbing.take().is_some() {
+                Some((false, false))
+            } else {
+                None
+            };
+            let fb_sync = if fb_en {
+                if st.applied_fullbright != Some(fb_max_b) {
+                    st.applied_fullbright = Some(fb_max_b);
+                    Some((true, fb_max_b))
+                } else {
+                    None
+                }
+            } else if st.applied_fullbright.take().is_some() {
+                Some((false, false))
+            } else {
+                None
+            };
             self.kuudra_qol_hide_boss_bar.store(
                 qol_active && st.config.setting_bool("kuudra_qol", "hide_boss_bar", false),
                 Ordering::Release,
@@ -3757,6 +5161,7 @@ impl Hooks for Feet {
             );
             let close_server_screen = std::mem::take(&mut st.pending_close_server_screen);
             let shop_click_slot = st.pending_shop_click_slot.take();
+            let loadout_click_slot = st.pending_loadout_click_slot.take();
             let build_active = in_kuudra_area && build_en;
             self.kuudra_build_active.store(build_active, Ordering::Release);
             self.ballista_sound_replace.store(
@@ -3773,28 +5178,8 @@ impl Hooks for Feet {
                     .iter()
                     .map(|(id, name, _)| (*id, name.clone()))
                     .collect();
-                let mut overall = st.kuudra_build.overall_pct;
-                let mut pile_pcts = st.kuudra_build.piles;
-                for stand in &scan.armor_stands {
-                    if let Some(pct) = build::parse_build_pct(&stand.name) {
-                        if stand.name.to_ascii_lowercase().contains("progress") {
-                            overall = pct;
-                        } else if let Some((idx, _)) = st
-                            .kuudra_waypoints
-                            .piles
-                            .iter()
-                            .enumerate()
-                            .min_by(|(_, a), (_, b)| {
-                                let da = (a[0] - stand.pos[0]).powi(2) + (a[2] - stand.pos[2]).powi(2);
-                                let db = (b[0] - stand.pos[0]).powi(2) + (b[2] - stand.pos[2]).powi(2);
-                                da.total_cmp(&db)
-                            })
-                        {
-                            pile_pcts[idx] = Some(pct);
-                        }
-                    }
-                }
-                st.kuudra_build.update_progress(overall, pile_pcts, now_ms);
+                st.kuudra_build
+                    .update_live_piles(scan.build_piles.clone(), now_ms);
             }
             if in_kuudra_area {
                 let sidebar = st.session.sidebar_lines.clone();
@@ -3809,25 +5194,65 @@ impl Hooks for Feet {
                     st.kuudra_run.on_kuudra_y(k.pos[1], now_ms);
                 }
             }
-            if sup_en && in_kuudra_area {
-                if let Some(bar) = st.session.action_bar.clone() {
-                    st.kuudra_supplies.on_action_bar(&bar, now_ms);
+            if (sup_en || pearls_en)
+                && in_kuudra_area
+                && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Supplies
+            {
+                let progress_pct = {
+                    let RuntimeState {
+                        session,
+                        kuudra_supplies,
+                        ..
+                    } = &mut *st;
+                    session
+                        .title
+                        .as_deref()
+                        .and_then(|t| kuudra_supplies.on_title(t, now_ms))
+                        .or_else(|| {
+                            session
+                                .subtitle
+                                .as_deref()
+                                .and_then(|t| kuudra_supplies.on_title(t, now_ms))
+                        })
+                };
+                if let Some(pct) = progress_pct {
+                    let tier = st.kuudra_run.tier;
+                    st.kuudra_pearls.on_pickup_progress(pct, tier, now_ms);
                 }
                 if let (Some(scan), Some(pp)) = (&kuudra_scan, player_pos) {
+                    let drop_offs = st.kuudra_waypoints.drop_off_piles;
                     st.kuudra_supplies.on_entities(
                         scan.crates.clone(),
+                        &scan.crate_zombies,
+                        &scan.supply_stands,
                         scan.giants.clone(),
+                        &scan.completed_pile_stands,
+                        &drop_offs,
                         scan.tentacles.clone(),
                         pp,
                         now_ms,
                     );
+                    if sup_en {
+                        let scfg = st.supplies_cfg();
+                        let RuntimeState {
+                            kuudra_supplies,
+                            kuudra_run,
+                            ..
+                        } = &mut *st;
+                        kuudra_supplies.detect_and_check_no_pre(
+                            pp,
+                            now_ms,
+                            &scfg,
+                            &mut kuudra_run.outbox,
+                            false,
+                        );
+                    }
                 }
             }
-            if st.config.module_enabled("kuudra_pearls", false) && in_kuudra_area {
+            if pearls_en && in_kuudra_area {
                 let tps = st.server_metrics.average_tps();
                 st.kuudra_pearls.update_tps(tps);
                 if use_item_fired
-                    && let Some(pp) = player_pos
                     && host
                         .local_held_stack(Hand::Main)
                         .is_some_and(|s| s.item().id(host) == "minecraft:ender_pearl")
@@ -3835,7 +5260,7 @@ impl Hooks for Feet {
                         .config
                         .setting_bool("kuudra_pearls", "double_pearl", true)
                 {
-                    st.kuudra_pearls.on_pearl_thrown(now_ms, pp);
+                    st.kuudra_pearls.on_pearl_thrown(now_ms);
                 }
             }
             let danger_sound = if p5_en {
@@ -4009,10 +5434,9 @@ impl Hooks for Feet {
             };
             let pcmd_send = pcmd_send.or_else(|| st.kuudra_run.outbox.poll(now_ms));
 
-            (rag_actions, pcmd_send, hit_actions, danger_sound, close_server_screen, shop_click_slot)
+            (rag_actions, pcmd_send, hit_actions, danger_sound, close_server_screen, shop_click_slot, loadout_click_slot, bob_sync, fb_sync)
         };
 
-        // Phase 4 per-tick updates (read-only host queries outside the state lock).
         let (
             ether_en,
             nav_en,
@@ -4698,7 +6122,6 @@ impl Hooks for Feet {
             let _ = host.chat_line(Text::literal(msg));
         }
 
-        // Phase 6: PeachBlossom particles & LavaReplacement visibility refresh
         if playing && !host.is_paused() {
             let (peach_params, want_lava) = {
                 let mut st = self.lock_state();
@@ -4761,7 +6184,84 @@ impl Hooks for Feet {
         if close_server_screen {
             let _ = host.close_screen();
         }
+        if let Some((enable, desired)) = bob_sync {
+            if enable {
+                let mut st = self.lock_state();
+                if st.saved_view_bobbing.is_none() {
+                    st.saved_view_bobbing = Some(host.graphics_options().view_bobbing);
+                }
+                drop(st);
+                let _ = host.set_client_option(
+                    ClientOption::ViewBobbing,
+                    ClientOptionValue::Bool(desired),
+                );
+            } else if let Some(prev) = self.lock_state().saved_view_bobbing.take() {
+                let _ = host.set_client_option(
+                    ClientOption::ViewBobbing,
+                    ClientOptionValue::Bool(prev),
+                );
+            }
+        }
+        if let Some((enable, max_b)) = fb_sync {
+            if enable {
+                let (need_fb, need_b) = {
+                    let st = self.lock_state();
+                    (st.saved_fullbright.is_none(), st.saved_brightness.is_none())
+                };
+                if need_fb || need_b {
+                    let cur_fb = host.fullbright();
+                    let cur_b = host.graphics_options().brightness;
+                    let mut st = self.lock_state();
+                    if st.saved_fullbright.is_none() {
+                        st.saved_fullbright = Some(cur_fb);
+                    }
+                    if st.saved_brightness.is_none() {
+                        st.saved_brightness = Some(cur_b);
+                    }
+                }
+                let _ = host.set_fullbright(true);
+                if max_b {
+                    let _ = host.set_client_option(
+                        ClientOption::Brightness,
+                        ClientOptionValue::Float(1.0),
+                    );
+                } else if let Some(prev_b) = self.lock_state().saved_brightness {
+                    let _ = host.set_client_option(
+                        ClientOption::Brightness,
+                        ClientOptionValue::Float(f64::from(prev_b)),
+                    );
+                }
+            } else {
+                let (prev_fb, prev_b) = {
+                    let mut st = self.lock_state();
+                    (st.saved_fullbright.take(), st.saved_brightness.take())
+                };
+                if let Some(fb) = prev_fb {
+                    let _ = host.set_fullbright(fb);
+                }
+                if let Some(b) = prev_b {
+                    let _ = host.set_client_option(
+                        ClientOption::Brightness,
+                        ClientOptionValue::Float(f64::from(b)),
+                    );
+                }
+            }
+        }
         if let Some(slot_idx) = shop_click_slot
+            && let Some(menu) = host.screen_menu()
+        {
+            let _ = menu.click(
+                host,
+                &[MenuClick::Pickup {
+                    slot: Some(slot_idx),
+                    button: MouseButton::Left,
+                }],
+            );
+        }
+        if let Some(slot_idx) = loadout_click_slot
+            && host
+                .screen_title()
+                .is_some_and(|t| loadout_keybinds::is_loadout_screen_title(&t))
             && let Some(menu) = host.screen_menu()
         {
             let _ = menu.click(
@@ -4786,6 +6286,11 @@ impl Hooks for Feet {
                 )));
             }
         }
+        if host.client_session().client_level().is_some()
+            && let Some(msg) = self.lock_state().pending_slot_lock_msg.take()
+        {
+            let _ = host.chat_line(Text::literal(msg));
+        }
 
         if !to_send.is_empty() {
             let mut refused = Vec::new();
@@ -4806,8 +6311,13 @@ impl Hooks for Feet {
             host.mod_screen_close(MOD_ID);
         }
         if let Some((target, ticks_left)) = pending_open {
+            let files = host.config_files();
             {
                 let mut st = self.lock_state();
+                st.ensure_loaded(files);
+                if target == ActiveScreen::ClickGui {
+                    st.sync_registered_keybinds_from_host(host);
+                }
                 st.active_screen = target;
             }
             if host.mod_screen_open(MOD_ID) {
@@ -4883,7 +6393,6 @@ impl Hooks for Feet {
             }
         }
 
-        // Phase 3 Kuudra HUDs
         if st.config.module_enabled("armor_stacks", false) {
             let entries = st.armor_stacks.hud_lines(&st.last_armor_summary);
             if !entries.is_empty() {
@@ -5007,13 +6516,9 @@ impl Hooks for Feet {
 
         if st.config.module_enabled("kuudra_pearls", false)
             && st.location.is_current_area(&[Island::Kuudra])
+            && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Supplies
         {
-            let ping = st.server_metrics.average_ping_ms();
-            let cue = st.last_player_pos.and_then(|pp| {
-                st.kuudra_pearls
-                    .active_pearl_cue(pp, u64::from(ping), &st.kuudra_waypoints)
-            });
-            let lines = st.kuudra_pearls.hud_lines(cue.as_ref(), now_ms);
+            let lines = st.kuudra_pearls.hud_lines(&[], now_ms);
             if !lines.is_empty() {
                 hud::render_lines_hud(
                     event.draw,
@@ -5331,7 +6836,6 @@ impl Hooks for Feet {
             }
         }
 
-        // Phase 4 HUDs and 2D projections
         if st.config.module_enabled("etherwarp_aim", false)
             && st.config.setting_bool("etherwarp_aim", "hud_dot", false)
             && let Some(hit) = st.etherwarp_hit
@@ -5582,14 +7086,58 @@ impl Hooks for Feet {
                 }
             }
         }
+
+        let ro_cfg = if st.config.module_enabled("rarity_outline", false)
+            && st.config.setting_bool("rarity_outline", "show_hotbar", true)
+        {
+            Some((
+                st.config
+                    .setting_number("rarity_outline", "outline_alpha", 0.0, 1.0, 0.95)
+                    as f32,
+                st.config
+                    .setting_number("rarity_outline", "fill_alpha", 0.0, 1.0, 0.25)
+                    as f32,
+                st.config
+                    .setting_number("rarity_outline", "outline_thickness", 1.0, 2.0, 1.0)
+                    as f32,
+            ))
+        } else {
+            None
+        };
+        drop(st);
+        if let Some((oa, fa, th)) = ro_cfg
+            && let Some(inv) = host.local_inventory()
+        {
+            let [gw, gh] = event.draw.size();
+            let hx = (gw - 182.0) * 0.5;
+            let hy = gh - 22.0;
+            for (slot, stack_opt) in inv.iter().take(9).enumerate() {
+                if let Some(stack) = stack_opt {
+                    let lore = item_lore_plain(stack, host);
+                    if let Some(rarity) = rarity_outline::parse_rarity_from_lore(&lore) {
+                        draw_rarity_slot(
+                            event.draw,
+                            [hx + 3.0 + slot as f32 * 20.0, hy + 3.0, 16.0, 16.0],
+                            rarity,
+                            oa,
+                            fa,
+                            th,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn item_tooltip(&self, host: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
-        let (sack_en, sack_tip, list_en, qual_on, dye_on, pet_on) = {
+        let (sack_en, sack_tip, list_en, qual_on, dye_on, pet_on, prot_badge) = {
             let st = self.lock_state();
             let s_en = st.config.module_enabled("sack_value", false);
             let l_en = st.config.module_enabled("item_list", false);
-            if !s_en && !l_en {
+            let p_badge = st.config.module_enabled("protect_item", false)
+                && st.config.setting_bool("protect_item", "tooltip_badge", true)
+                && is_stack_protected(&st, event.stack);
+            if !s_en && !l_en && !p_badge {
                 return;
             }
             (
@@ -5601,8 +7149,14 @@ impl Hooks for Feet {
                     .setting_bool("item_list", "dungeon_quality", true),
                 l_en && st.config.setting_bool("item_list", "dye_hex", true),
                 l_en && st.config.setting_bool("item_list", "pet_prices", true),
+                p_badge,
             )
         };
+        if prot_badge {
+            event
+                .lines
+                .push((legacy_to_text("§6[Protected]"), 0xFFFF_AA00));
+        }
         if sack_en && sack_tip && host.screen_title().is_some_and(|t| is_sack_title(&t)) {
             let lore = item_lore_plain(event.stack, host);
             if let Some(amt) = lore.iter().find_map(|l| parse_stored_amount(l)) {
@@ -5662,9 +7216,288 @@ impl Hooks for Feet {
         }
     }
 
+    fn screen_render_foreground(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenRenderForegroundEvent<'_>,
+    ) {
+        if host.mod_screen() == Some(MOD_ID) {
+            return;
+        }
+        let (
+            ro_on,
+            ro_oa,
+            ro_fa,
+            ro_th,
+            lk_labels,
+            lock_en,
+            protect_badge,
+            croesus_best,
+            pf_shitters,
+        ) = {
+            let st = self.lock_state();
+            let ro = st.config.module_enabled("rarity_outline", false)
+                && st.config.setting_bool("rarity_outline", "show_containers", true);
+            let lk = st.config.module_enabled("loadout_keybinds", false)
+                && st.config.setting_bool("loadout_keybinds", "show_labels", true);
+            let lock = st.config.module_enabled("slot_locking", false);
+            let prot = st.config.module_enabled("protect_item", false)
+                && st.config.setting_bool("protect_item", "slot_badge", true)
+                && (!st.protect_item.uuids.is_empty() || !st.protect_item.ids.is_empty());
+            let croesus_best = if st.config.module_enabled("croesus_profit", false)
+                && st.config.setting_bool("croesus_profit", "highlight_best", true)
+            {
+                st.croesus.best_slot
+            } else {
+                None
+            };
+            let pf_sh = st.config.module_enabled("kuudra_qol", false)
+                && !st.kuudra_shitter.entries.is_empty();
+            (
+                ro,
+                st.config
+                    .setting_number("rarity_outline", "outline_alpha", 0.0, 1.0, 0.95)
+                    as f32,
+                st.config
+                    .setting_number("rarity_outline", "fill_alpha", 0.0, 1.0, 0.25)
+                    as f32,
+                st.config
+                    .setting_number("rarity_outline", "outline_thickness", 1.0, 2.0, 1.0)
+                    as f32,
+                lk,
+                lock,
+                prot,
+                croesus_best,
+                pf_sh,
+            )
+        };
+        if !ro_on
+            && !lk_labels
+            && !lock_en
+            && !protect_badge
+            && croesus_best.is_none()
+            && !pf_shitters
+        {
+            return;
+        }
+        let Some(menu) = host.screen_menu() else {
+            return;
+        };
+        let Some(boxes) = menu.slot_boxes(host) else {
+            return;
+        };
+        let title_opt = if lk_labels || croesus_best.is_some() || pf_shitters {
+            host.screen_title()
+        } else {
+            None
+        };
+        if ro_on {
+            for (idx, box_opt) in boxes.iter().enumerate() {
+                if let Some(rect) = *box_opt
+                    && let Some(Some(stack)) = menu.slot(host, idx)
+                {
+                    let lore = item_lore_plain(&stack, host);
+                    if let Some(rarity) = rarity_outline::parse_rarity_from_lore(&lore) {
+                        draw_rarity_slot(event.draw, rect, rarity, ro_oa, ro_fa, ro_th);
+                    }
+                }
+            }
+        }
+        if let Some((best_idx, profit)) = croesus_best
+            && title_opt.as_deref().is_some_and(|t| {
+                is_croesus_run_title(t) || is_dungeon_chest_title(t) || is_kuudra_chest_title(t)
+            })
+            && let Some(Some(rect)) = boxes.get(best_idx)
+        {
+            let col = if profit >= 0.0 {
+                0x883C_DC6E
+            } else {
+                0x77E6_4646
+            };
+            event.draw.fill(*rect, col);
+        }
+        if pf_shitters
+            && title_opt.as_deref().is_some_and(|t| t.contains("Party Finder"))
+        {
+            let count = menu.slot_count(host).unwrap_or(0);
+            let kinds = menu.slot_kinds(host).unwrap_or_default();
+            let st = self.lock_state();
+            for idx in 0..count {
+                if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
+                    continue;
+                }
+                if let Some(Some(stack)) = menu.slot(host, idx) {
+                    let lore = item_lore_plain(&stack, host);
+                    if st.kuudra_shitter.check_pf_lore(&lore).is_some()
+                        && let Some(Some(rect)) = boxes.get(idx)
+                    {
+                        event.draw.fill(*rect, 0x88E6_3232);
+                    }
+                }
+            }
+        }
+        if lock_en && let Some(kinds) = menu.slot_kinds(host) {
+            let mut player_rects: [Option<[f32; 4]>; 36] = [None; 36];
+            for (idx, kind) in kinds.iter().enumerate() {
+                if let MenuSlotKind::Player(pslot) = kind
+                    && (*pslot as usize) < 36
+                {
+                    player_rects[*pslot as usize] = boxes.get(idx).copied().flatten();
+                }
+            }
+            let hovered_pslot = menu.hovered_slot(host).and_then(|idx| match kinds.get(idx) {
+                Some(MenuSlotKind::Player(pslot)) if *pslot <= 35 => Some(*pslot),
+                _ => None,
+            });
+            let (show_lock, show_lines, bind_en, drag_origin, bind_held, locked_mask, partner) = {
+                let st = self.lock_state();
+                let mut mask = [false; 36];
+                for &s in &st.slot_locking.locked_slots {
+                    if (s as usize) < 36 {
+                        mask[s as usize] = true;
+                    }
+                }
+                let sl = st.config.setting_bool("slot_locking", "show_lock_overlay", true);
+                let sb = st.config.setting_bool("slot_locking", "show_bind_lines", true);
+                let eb = st.config.setting_bool("slot_locking", "enable_binding", true);
+                let partner = hovered_pslot.and_then(|h| st.slot_locking.bound_partner(h));
+                (
+                    sl,
+                    sb,
+                    eb,
+                    st.slot_locking.drag_origin,
+                    st.slot_locking.bind_key_held,
+                    mask,
+                    partner,
+                )
+            };
+            if show_lock {
+                for (pslot, rect_opt) in player_rects.iter().enumerate() {
+                    if locked_mask[pslot]
+                        && let Some([x, y, _, _]) = rect_opt
+                    {
+                        event
+                            .draw
+                            .text_scaled("L", [x + 1.5, y + 1.0], 0xFFFF_CC33, true, 0.55);
+                    }
+                }
+            }
+            if show_lines && bind_en {
+                let mouse = event.screen.mouse;
+                if bind_held
+                    && let Some(origin) = drag_origin
+                    && let Some([x1, y1, w1, h1]) = player_rects.get(origin as usize).copied().flatten()
+                {
+                    let p1 = [x1 + w1 * 0.5, y1 + h1 * 0.5];
+                    let p2 = hovered_pslot
+                        .and_then(|h| player_rects.get(h as usize).copied().flatten())
+                        .map(|[x, y, w, h]| [x + w * 0.5, y + h * 0.5])
+                        .unwrap_or(mouse);
+                    for dot in slot_locking::line_points_2d(p1, p2) {
+                        event.draw.fill(dot, 0xCC00_E5FF);
+                    }
+                } else if let Some(h) = hovered_pslot
+                    && let Some(p) = partner
+                    && let (Some([x1, y1, w1, h1]), Some([x2, y2, w2, h2])) = (
+                        player_rects.get(h as usize).copied().flatten(),
+                        player_rects.get(p as usize).copied().flatten(),
+                    )
+                {
+                    let p1 = [x1 + w1 * 0.5, y1 + h1 * 0.5];
+                    let p2 = [x2 + w2 * 0.5, y2 + h2 * 0.5];
+                    for dot in slot_locking::line_points_2d(p1, p2) {
+                        event.draw.fill(dot, 0xEE00_E5FF);
+                    }
+                }
+            }
+        }
+        if protect_badge {
+            let st = self.lock_state();
+            let pw = event.draw.text_width("P") * 0.55;
+            for (idx, box_opt) in boxes.iter().enumerate() {
+                if let Some([x, y, w, _]) = *box_opt
+                    && let Some(Some(stack)) = menu.slot(host, idx)
+                    && is_stack_protected(&st, &stack)
+                {
+                    event.draw.text_scaled(
+                        "P",
+                        [x + w - pw - 1.0, y + 1.0],
+                        0xFF55_FF55,
+                        true,
+                        0.55,
+                    );
+                }
+            }
+        }
+        if lk_labels
+            && title_opt
+                .as_deref()
+                .is_some_and(loadout_keybinds::is_loadout_screen_title)
+        {
+            let slots = collect_container_slots(host, &menu);
+            let cfg = self.lock_state().loadout_keybinds.config.clone();
+            let mut badges: Vec<(usize, String)> = Vec::new();
+            for (idx, key) in cfg.slots.iter().enumerate() {
+                let badge = loadout_keybinds::short_key_badge(key);
+                if !badge.is_empty()
+                    && let Some(slot_idx) =
+                        loadout_keybinds::resolve_action_slot(LoadoutAction::Slot(idx), &slots)
+                {
+                    badges.push((slot_idx, badge));
+                }
+            }
+            let prev_badge = loadout_keybinds::short_key_badge(&cfg.previous_page);
+            if !prev_badge.is_empty()
+                && let Some(slot_idx) =
+                    loadout_keybinds::resolve_action_slot(LoadoutAction::PreviousPage, &slots)
+            {
+                badges.push((slot_idx, prev_badge));
+            }
+            let next_badge = loadout_keybinds::short_key_badge(&cfg.next_page);
+            if !next_badge.is_empty()
+                && let Some(slot_idx) =
+                    loadout_keybinds::resolve_action_slot(LoadoutAction::NextPage, &slots)
+            {
+                badges.push((slot_idx, next_badge));
+            }
+            for (slot_idx, badge) in badges {
+                if let Some(Some(rect)) = boxes.get(slot_idx) {
+                    event.draw.text_scaled(
+                        &badge,
+                        [rect[0] + 1.0, rect[1] + 1.0],
+                        0xFFFF_FF55,
+                        true,
+                        0.75,
+                    );
+                }
+            }
+        }
+    }
+
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() != Some(MOD_ID) {
             let now_ms = host.millis();
+            if event.screen.id == "chat" {
+                let banner = {
+                    let st = self.lock_state();
+                    if st.config.module_enabled("copy_chat", false)
+                        && st.config.setting_bool("copy_chat", "show_feedback", true)
+                    {
+                        st.copy_chat
+                            .active_banner(now_ms)
+                            .map(str::to_owned)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(preview) = banner {
+                    let msg = format!("Copied: {preview}");
+                    let tw = event.draw.text_width(&msg);
+                    let y = (event.screen.rect[3] - 32.0).max(4.0);
+                    event.draw.fill([4.0, y - 2.0, tw + 8.0, 12.0], 0xCC11_131D);
+                    event.draw.text(&msg, [8.0, y], 0xFF55_FF55, true);
+                }
+            }
             let files = host.config_files();
             let screen_size = event.draw.size();
             let mouse = event.screen.mouse;
@@ -5707,16 +7540,14 @@ impl Hooks for Feet {
                 return;
             };
 
-            // Kuudra QoL: Cannon Auto Close, Shop Cleaner, Party Finder shitter highlight
             if qol_en {
-                let (in_kuudra, auto_close, cleaner, has_shitters) = {
+                let (in_kuudra, auto_close, cleaner) = {
                     let st = self.lock_state();
                     (
                         st.location.is_current_area(&[Island::Kuudra]),
                         st.config
                             .setting_bool("kuudra_qol", "cannon_auto_close", false),
                         st.config.setting_bool("kuudra_qol", "shop_cleaner", true),
-                        !st.kuudra_shitter.entries.is_empty(),
                     )
                 };
                 if in_kuudra
@@ -5744,31 +7575,8 @@ impl Hooks for Feet {
                         }
                     }
                 }
-                if has_shitters
-                    && title.contains("Party Finder")
-                    && let Some(menu) = host.screen_menu()
-                    && let Some(boxes) = menu.slot_boxes(host)
-                {
-                    let count = menu.slot_count(host).unwrap_or(0);
-                    let kinds = menu.slot_kinds(host).unwrap_or_default();
-                    let st = self.lock_state();
-                    for idx in 0..count {
-                        if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
-                            continue;
-                        }
-                        if let Some(Some(stack)) = menu.slot(host, idx) {
-                            let lore = item_lore_plain(&stack, host);
-                            if st.kuudra_shitter.check_pf_lore(&lore).is_some()
-                                && let Some(Some(rect)) = boxes.get(idx)
-                            {
-                                event.draw.fill(*rect, 0x88E6_3232);
-                            }
-                        }
-                    }
-                }
             }
 
-            // #24 Croesus Profit overlay
             if croesus_en {
                 let play_alert = {
                     let mut st = self.lock_state();
@@ -5927,19 +7735,6 @@ impl Hooks for Feet {
                 };
                 let _ = play_alert;
                 let st = self.lock_state();
-                if st.config.setting_bool("croesus_profit", "highlight_best", true)
-                    && let Some((best_idx, profit)) = st.croesus.best_slot
-                    && let Some(menu) = host.screen_menu()
-                    && let Some(boxes) = menu.slot_boxes(host)
-                    && let Some(Some(rect)) = boxes.get(best_idx)
-                {
-                    let col = if profit >= 0.0 {
-                        0x883C_DC6E
-                    } else {
-                        0x77E6_4646
-                    };
-                    event.draw.fill(*rect, col);
-                }
                 if st.config.setting_bool("croesus_profit", "show_list", true)
                     && !st.croesus.list_lines.is_empty()
                 {
@@ -5964,7 +7759,6 @@ impl Hooks for Feet {
                 }
             }
 
-            // #25 Sack Value overlay
             if sack_en && is_sack_title(&title) {
                 let mut st = self.lock_state();
                 st.ensure_loaded(files);
@@ -6023,7 +7817,6 @@ impl Hooks for Feet {
                 }
             }
 
-            // #26 Magical Power left side panel
             if mp_en && let Some((page, _)) = parse_accessory_bag_title(&title) {
                 let mut st = self.lock_state();
                 st.ensure_loaded(files);
@@ -6179,7 +7972,6 @@ impl Hooks for Feet {
                 self.lock_state().magical_power.on_screen_closed();
             }
 
-            // #27 Item List right-side 18×18 icon grid + hover tooltips + inventory slot dimming
             if list_en {
                 let (show_in_chests, max_cols, search_inv, price_on_hover, pet_prices) = {
                     let st = self.lock_state();
@@ -6348,7 +8140,6 @@ impl Hooks for Feet {
                             }
                         }
 
-                        // Dim non-matching inventory slots when searching.
                         if search_inv
                             && !item_list.parsed_query.is_empty()
                             && let Some(menu) = host.screen_menu()
@@ -6386,7 +8177,6 @@ impl Hooks for Feet {
                 self.lock_state().item_list.clear_layout();
             }
 
-            // #29 Timecharm Guide side checklist panel on Inventory or Rift Guide
             if tc_en
                 && (title.eq_ignore_ascii_case("Crafting")
                     || title.eq_ignore_ascii_case("Inventory")
@@ -6446,7 +8236,14 @@ impl Hooks for Feet {
         st.last_screen_size = event.draw.size();
         match st.active_screen {
             ActiveScreen::ClickGui => {
-                ui::render_click_gui(event.draw, &st.config, &st.click_gui, event.screen.mouse);
+                ui::render_click_gui(
+                    event.draw,
+                    &st.config,
+                    &st.loadout_keybinds,
+                    &st.key_shortcuts,
+                    &st.click_gui,
+                    event.screen.mouse,
+                );
             }
             ActiveScreen::HudEditor => {
                 st.last_hud_text_widths.clear();
@@ -6551,6 +8348,301 @@ impl Hooks for Feet {
                     );
                 }
             }
+            ActiveScreen::PackDisabler => {
+                let screen = event.draw.size();
+                let layout = PackDisablerState::panel_layout(screen);
+                let accent = ui::accent_color(&st.config);
+                let mouse = event.screen.mouse;
+                event.draw.fill([0.0, 0.0, screen[0], screen[1]], 0x7700_0000);
+                event.draw.fill(layout.panel, 0xEE14_161F);
+                event.draw.fill(layout.header, 0xFF1B_1E2B);
+                event.draw.text(
+                    "Pack Disabler Editor",
+                    [layout.header[0] + 10.0, layout.header[1] + 9.0],
+                    accent,
+                    true,
+                );
+                let back_hover = hud::point_in_rect(mouse, layout.back_btn);
+                event.draw.fill(
+                    layout.back_btn,
+                    if back_hover { accent } else { 0xFF26_2A3B },
+                );
+                event.draw.text(
+                    "Back",
+                    [layout.back_btn[0] + 18.0, layout.back_btn[1] + 5.0],
+                    0xFFFF_FFFF,
+                    true,
+                );
+                let close_hover = hud::point_in_rect(mouse, layout.close_btn);
+                event.draw.fill(
+                    layout.close_btn,
+                    if close_hover { 0xFFDC_2626 } else { 0xFF26_2A3B },
+                );
+                event.draw.text(
+                    "X",
+                    [layout.close_btn[0] + 6.0, layout.close_btn[1] + 5.0],
+                    0xFFFF_FFFF,
+                    true,
+                );
+
+                let wl_sel = st.pack_disabler.tab == PackDisablerTab::Whitelist;
+                event.draw.fill(
+                    layout.tab_whitelist,
+                    if wl_sel { accent } else { 0xFF24_2738 },
+                );
+                event.draw.text(
+                    &format!("Whitelist ({})", st.pack_disabler.whitelist.len()),
+                    [layout.tab_whitelist[0] + 6.0, layout.tab_whitelist[1] + 5.0],
+                    0xFFFF_FFFF,
+                    true,
+                );
+                event.draw.fill(
+                    layout.tab_replacements,
+                    if !wl_sel { accent } else { 0xFF24_2738 },
+                );
+                event.draw.text(
+                    &format!("Replacements ({})", st.pack_disabler.replacements.len()),
+                    [
+                        layout.tab_replacements[0] + 6.0,
+                        layout.tab_replacements[1] + 5.0,
+                    ],
+                    0xFFFF_FFFF,
+                    true,
+                );
+
+                match st.pack_disabler.tab {
+                    PackDisablerTab::Whitelist => {
+                        let (input, add_btn, held_btn, clear_btn) =
+                            PackDisablerState::whitelist_toolbar_rects(&layout);
+                        let focused =
+                            st.pack_disabler.focused_field == Some(PackDisablerField::WhitelistInput);
+                        event.draw.fill(input, 0xFF10_121A);
+                        event.draw.fill(
+                            [input[0], input[1] + input[3] - 1.0, input[2], 1.0],
+                            if focused { accent } else { 0xFF3A_3F54 },
+                        );
+                        let (txt, col) = if st.pack_disabler.whitelist_input.is_empty() && !focused {
+                            ("SkyBlock ID (e.g. GYROKINETIC_WAND)...", 0xFF7B_8199)
+                        } else {
+                            (st.pack_disabler.whitelist_input.as_str(), 0xFFFF_FFFF)
+                        };
+                        event.draw.text_scaled(txt, [input[0] + 4.0, input[1] + 6.0], col, false, 0.85);
+                        for (rect, lbl) in [
+                            (add_btn, "+ Add"),
+                            (held_btn, "+ Held"),
+                            (clear_btn, "Clear"),
+                        ] {
+                            let h = hud::point_in_rect(mouse, rect);
+                            event.draw.fill(rect, if h { accent } else { 0xFF26_2A3B });
+                            let tw = event.draw.text_width(lbl);
+                            event.draw.text(
+                                lbl,
+                                [rect[0] + (rect[2] - tw) * 0.5, rect[1] + 5.0],
+                                0xFFFF_FFFF,
+                                false,
+                            );
+                        }
+                        let max_rows = st.pack_disabler.visible_rows(&layout);
+                        let row_h = PackDisablerState::list_row_height();
+                        if st.pack_disabler.whitelist.is_empty() {
+                            event.draw.text(
+                                "No whitelisted SkyBlock IDs. Add above or bind Whitelist Hovered Key.",
+                                [layout.list[0] + 4.0, layout.list[1] + 6.0],
+                                0xFF7B_8199,
+                                false,
+                            );
+                        }
+                        for vis in 0..max_rows {
+                            let idx = st.pack_disabler.scroll + vis;
+                            let Some(id) = st.pack_disabler.whitelist.get(idx) else {
+                                break;
+                            };
+                            let row = [
+                                layout.list[0],
+                                layout.list[1] + vis as f32 * row_h,
+                                layout.list[2],
+                                row_h - 2.0,
+                            ];
+                            event.draw.fill(row, 0xFF1A_1D2A);
+                            event.draw.text(id, [row[0] + 6.0, row[1] + 4.0], 0xFFE6_E9F2, false);
+                            let del = [row[0] + row[2] - 20.0, row[1] + 1.0, 18.0, row[3] - 2.0];
+                            let dh = hud::point_in_rect(mouse, del);
+                            event.draw.fill(del, if dh { 0xFFDC_2626 } else { 0xFF26_2A3B });
+                            event.draw.text("X", [del[0] + 6.0, del[1] + 3.0], 0xFFFF_FFFF, false);
+                        }
+                    }
+                    PackDisablerTab::Replacements => {
+                        let (held_id_btn, held_uuid_btn, new_btn) =
+                            PackDisablerState::replace_toolbar_rects(&layout);
+                        for (rect, lbl) in [
+                            (held_id_btn, "+ Held (ID)"),
+                            (held_uuid_btn, "+ Held (UUID)"),
+                            (new_btn, "+ New Rule"),
+                        ] {
+                            let h = hud::point_in_rect(mouse, rect);
+                            event.draw.fill(rect, if h { accent } else { 0xFF26_2A3B });
+                            let tw = event.draw.text_width(lbl);
+                            event.draw.text(
+                                lbl,
+                                [rect[0] + (rect[2] - tw) * 0.5, rect[1] + 5.0],
+                                0xFFFF_FFFF,
+                                false,
+                            );
+                        }
+                        let max_rows = st.pack_disabler.visible_rows(&layout);
+                        let row_h = PackDisablerState::list_row_height();
+                        if st.pack_disabler.replacements.is_empty() {
+                            event.draw.text(
+                                "No item/skull replacement rules. Use + Held or + New Rule above.",
+                                [layout.list[0] + 4.0, layout.list[1] + 6.0],
+                                0xFF7B_8199,
+                                false,
+                            );
+                        }
+                        for vis in 0..max_rows {
+                            let idx = st.pack_disabler.scroll + vis;
+                            let Some(rule) = st.pack_disabler.replacements.get(idx) else {
+                                break;
+                            };
+                            let row = [
+                                layout.list[0],
+                                layout.list[1] + vis as f32 * row_h,
+                                layout.list[2],
+                                row_h - 2.0,
+                            ];
+                            let sel = st.pack_disabler.selected_replacement == Some(idx);
+                            event.draw.fill(row, if sel { 0xFF26_2B3E } else { 0xFF1A_1D2A });
+                            let toggle_btn = [row[0] + 2.0, row[1] + 1.0, 26.0, row[3] - 2.0];
+                            let kind_btn = [
+                                toggle_btn[0] + toggle_btn[2] + 3.0,
+                                row[1] + 1.0,
+                                32.0,
+                                row[3] - 2.0,
+                            ];
+                            let del_btn = [row[0] + row[2] - 20.0, row[1] + 1.0, 18.0, row[3] - 2.0];
+                            event.draw.fill(
+                                toggle_btn,
+                                if rule.enabled { accent } else { 0xFF33_384F },
+                            );
+                            event.draw.text(
+                                if rule.enabled { "ON" } else { "OFF" },
+                                [toggle_btn[0] + 5.0, toggle_btn[1] + 3.0],
+                                0xFFFF_FFFF,
+                                false,
+                            );
+                            event.draw.fill(kind_btn, 0xFF28_2C3F);
+                            event.draw.text(
+                                rule.match_kind.label(),
+                                [kind_btn[0] + 4.0, kind_btn[1] + 3.0],
+                                0xFFFF_D166,
+                                false,
+                            );
+                            let summary = format!(
+                                "{} -> {}{}",
+                                if rule.match_value.is_empty() {
+                                    "<match>"
+                                } else {
+                                    rule.match_value.as_str()
+                                },
+                                rule.target_item,
+                                if !rule.skull_texture.is_empty() {
+                                    " [skull]"
+                                } else if !rule.item_model.is_empty() {
+                                    " [model]"
+                                } else {
+                                    ""
+                                }
+                            );
+                            event.draw.text_scaled(
+                                &summary,
+                                [kind_btn[0] + kind_btn[2] + 6.0, row[1] + 5.0],
+                                0xFFE6_E9F2,
+                                false,
+                                0.85,
+                            );
+                            let dh = hud::point_in_rect(mouse, del_btn);
+                            event.draw.fill(del_btn, if dh { 0xFFDC_2626 } else { 0xFF26_2A3B });
+                            event.draw.text(
+                                "X",
+                                [del_btn[0] + 6.0, del_btn[1] + 3.0],
+                                0xFFFF_FFFF,
+                                false,
+                            );
+                        }
+
+                        event.draw.fill(layout.editor, 0xFF16_1824);
+                        if let Some(sel_idx) = st.pack_disabler.selected_replacement
+                            && let Some(rule) = st.pack_disabler.replacements.get(sel_idx)
+                        {
+                            for (rect, field, label) in PackDisablerState::editor_field_rects(&layout) {
+                                event.draw.text(
+                                    label,
+                                    [layout.editor[0] + 6.0, rect[1] + 4.0],
+                                    0xFFA6_ACCD,
+                                    false,
+                                );
+                                let focused = st.pack_disabler.focused_field == Some(field);
+                                event.draw.fill(rect, 0xFF10_121A);
+                                event.draw.fill(
+                                    [rect[0], rect[1] + rect[3] - 1.0, rect[2], 1.0],
+                                    if focused { accent } else { 0xFF3A_3F54 },
+                                );
+                                let val = match field {
+                                    PackDisablerField::ReplaceMatch => rule.match_value.as_str(),
+                                    PackDisablerField::ReplaceTarget => rule.target_item.as_str(),
+                                    PackDisablerField::ReplaceSkull => rule.skull_texture.as_str(),
+                                    PackDisablerField::ReplaceModel => rule.item_model.as_str(),
+                                    PackDisablerField::WhitelistInput => "",
+                                };
+                                let placeholder = match field {
+                                    PackDisablerField::ReplaceMatch => "SkyBlock ID or UUID...",
+                                    PackDisablerField::ReplaceTarget => "minecraft:player_head / diamond_sword",
+                                    PackDisablerField::ReplaceSkull => "Optional: player name / texture hash / URL / base64",
+                                    PackDisablerField::ReplaceModel => "Optional: minecraft:item_model override",
+                                    PackDisablerField::WhitelistInput => "",
+                                };
+                                let (shown, col) = if val.is_empty() && !focused {
+                                    (placeholder, 0xFF6B_7280)
+                                } else {
+                                    (val, 0xFFFF_FFFF)
+                                };
+                                event.draw.text_scaled(
+                                    shown,
+                                    [rect[0] + 4.0, rect[1] + 5.0],
+                                    col,
+                                    false,
+                                    0.8,
+                                );
+                            }
+                        } else {
+                            event.draw.text(
+                                "Select a replacement rule above to edit its Match, Item, Skull, and Model.",
+                                [layout.editor[0] + 8.0, layout.editor[1] + 36.0],
+                                0xFF7B_8199,
+                                false,
+                            );
+                        }
+                    }
+                }
+
+                let last_url = pack_disabler_live()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .state
+                    .last_pack_url
+                    .clone();
+                let footer_txt = match last_url {
+                    Some(u) => format!("Last blocked pack: {u}"),
+                    None => "No server pack intercepted yet.".to_owned(),
+                };
+                event.draw.text_scaled(
+                    &footer_txt,
+                    [layout.footer[0] + 4.0, layout.footer[1] + 5.0],
+                    0xFF8C_92AB,
+                    false,
+                    0.78,
+                );
+            }
             ActiveScreen::None => {}
         }
     }
@@ -6561,6 +8653,122 @@ impl Hooks for Feet {
         event: &mut ScreenMouseButtonPressedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
+            if event.screen.id == "chat" && event.button == 0 && (event.modifiers & 2) != 0 {
+                let copy_cfg = {
+                    let st = self.lock_state();
+                    st.config.module_enabled("copy_chat", false).then(|| {
+                        st.config
+                            .setting_bool("copy_chat", "shift_formatted", true)
+                    })
+                };
+                if let Some(shift_fmt) = copy_cfg {
+                    let chat_opts = host.chat_options();
+                    let pick_formatted = shift_fmt && (event.modifiers & 1) != 0;
+                    let text_opt = self
+                        .lock_state()
+                        .copy_chat
+                        .hit_test(
+                            event.screen.mouse,
+                            event.screen.rect[3],
+                            chat_opts.scale,
+                            chat_opts.width,
+                            chat_opts.height_focused,
+                            chat_opts.line_spacing,
+                        )
+                        .map(|rec| {
+                            if pick_formatted {
+                                rec.formatted.clone()
+                            } else {
+                                rec.plain.clone()
+                            }
+                        });
+                    if let Some(text) = text_opt {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let copied = host.set_clipboard_text(&text);
+                        #[cfg(target_arch = "wasm32")]
+                        let copied = false;
+                        if copied {
+                            let now_ms = host.millis();
+                            let mut st = self.lock_state();
+                            st.copy_chat.record_copied(&text, now_ms);
+                            st.copy_chat.cancel_next_release = true;
+                            return Flow::Cancel;
+                        }
+                    }
+                }
+            }
+            if let Some(key_name) = mouse_button_to_key_name(event.button) {
+                if let Some(slot) = self.resolve_kuudra_shop_slot(host, &key_name) {
+                    self.lock_state().pending_shop_click_slot = Some(slot);
+                    return Flow::Cancel;
+                }
+                if host
+                    .screen_title()
+                    .is_some_and(|t| loadout_keybinds::is_loadout_screen_title(&t))
+                    && let Some(menu) = host.screen_menu()
+                {
+                    let (matched, action_opt) = {
+                        let mut st = self.lock_state();
+                        if st.config.module_enabled("loadout_keybinds", false)
+                            && !st.item_list.search_focused
+                        {
+                            let act = st.loadout_keybinds.action_for_key(&key_name);
+                            let fire = act.filter(|_| st.loadout_keybinds.can_click(host.millis()));
+                            (act.is_some(), fire)
+                        } else {
+                            (false, None)
+                        }
+                    };
+                    if let Some(action) = action_opt {
+                        let slots = collect_container_slots(host, &menu);
+                        if let Some(slot_idx) =
+                            loadout_keybinds::resolve_action_slot(action, &slots)
+                        {
+                            self.lock_state().pending_loadout_click_slot = Some(slot_idx);
+                        }
+                    }
+                    if matched {
+                        return Flow::Cancel;
+                    }
+                }
+                if self.handle_protect_hovered_slot(host, &key_name, false) == Flow::Cancel {
+                    return Flow::Cancel;
+                }
+                if self.handle_pack_disabler_whitelist_hovered(host, &key_name, false)
+                    == Flow::Cancel
+                {
+                    return Flow::Cancel;
+                }
+                let lock_matches = {
+                    let st = self.lock_state();
+                    if st.config.module_enabled("slot_locking", false)
+                        && !st.item_list.search_focused
+                    {
+                        let lock_key = ui::slot_locking_key(&st.config);
+                        !is_unbound_key(&lock_key) && key_name.eq_ignore_ascii_case(&lock_key)
+                    } else {
+                        false
+                    }
+                };
+                if lock_matches {
+                    let hovered_pslot = host.screen_menu().and_then(|menu| {
+                        let idx = menu.hovered_slot(host)?;
+                        let kinds = menu.slot_kinds(host)?;
+                        match kinds.get(idx) {
+                            Some(MenuSlotKind::Player(pslot)) if *pslot <= 35 => Some(*pslot),
+                            _ => None,
+                        }
+                    });
+                    let mut st = self.lock_state();
+                    if hovered_pslot.is_some()
+                        || st.slot_locking.bind_key_held
+                        || (event.screen.id == "inventory" && event.screen.menu.is_none())
+                    {
+                        st.slot_locking.on_lock_key_pressed(hovered_pslot);
+                        return Flow::Cancel;
+                    }
+                }
+            }
             let mut st = self.lock_state();
             if st.config.module_enabled("item_list", false) {
                 if let Some(sr) = st.item_list.last_search_rect
@@ -6623,23 +8831,25 @@ impl Hooks for Feet {
         let mouse = event.screen.mouse;
         match st.active_screen {
             ActiveScreen::ClickGui => {
-                let RuntimeState {
-                    config, click_gui, ..
-                } = &mut *st;
-                match ui::on_mouse_down(screen, mouse, event.button, config, click_gui) {
-                    UiAction::DirtyConfig => {
-                        st.config_dirty = true;
-                        st.flush_if_dirty(files);
-                    }
-                    UiAction::SwitchToHudEditor => {
-                        st.active_screen = ActiveScreen::HudEditor;
-                        st.hud_editor.dragging = None;
-                    }
-                    UiAction::CloseScreen => {
-                        st.pending_close = true;
-                    }
-                    UiAction::None => {}
-                }
+                let action = {
+                    let RuntimeState {
+                        config,
+                        loadout_keybinds,
+                        key_shortcuts,
+                        click_gui,
+                        ..
+                    } = &mut *st;
+                    ui::on_mouse_down(
+                        screen,
+                        mouse,
+                        event.button,
+                        config,
+                        loadout_keybinds,
+                        key_shortcuts,
+                        click_gui,
+                    )
+                };
+                st.apply_ui_action(action, files);
                 Flow::Cancel
             }
             ActiveScreen::HudEditor => {
@@ -6658,6 +8868,7 @@ impl Hooks for Feet {
                     last_hud_text_widths,
                 ) {
                     EditorAction::OpenClickGui => {
+                        st.sync_registered_keybinds_from_host(host);
                         st.active_screen = ActiveScreen::ClickGui;
                     }
                     EditorAction::DirtyConfig => {
@@ -6703,6 +8914,53 @@ impl Hooks for Feet {
                 }
                 Flow::Cancel
             }
+            ActiveScreen::PackDisabler => {
+                match st.pack_disabler.on_mouse_down(screen, mouse, event.button) {
+                    PackDisablerUiAction::Close => st.pending_close = true,
+                    PackDisablerUiAction::BackToClickGui => {
+                        st.sync_registered_keybinds_from_host(host);
+                        st.active_screen = ActiveScreen::ClickGui;
+                    }
+                    PackDisablerUiAction::Dirty => {
+                        st.flush_if_dirty(files);
+                    }
+                    PackDisablerUiAction::AddHeldWhitelist => {
+                        if let Some(id) = host
+                            .local_held_stack(Hand::Main)
+                            .and_then(|s| skyblock_item_id(&s))
+                            && st.pack_disabler.add_whitelist(&id)
+                        {
+                            st.flush_if_dirty(files);
+                        }
+                    }
+                    PackDisablerUiAction::AddHeldReplace(kind) => {
+                        if let Some(stack) = host.local_held_stack(Hand::Main) {
+                            let key = match kind {
+                                ReplaceMatchKind::SkyBlockId => skyblock_item_id(&stack),
+                                ReplaceMatchKind::Uuid => {
+                                    skyblock_custom_data_string(&stack, "uuid")
+                                }
+                            };
+                            if let Some(k) = key
+                                && let Some(idx) = st.pack_disabler.upsert_replacement(
+                                    kind,
+                                    &k,
+                                    &stack.item().id(host),
+                                    "",
+                                    "",
+                                )
+                            {
+                                st.pack_disabler.selected_replacement = Some(idx);
+                                st.pack_disabler.focused_field =
+                                    Some(PackDisablerField::ReplaceTarget);
+                                st.flush_if_dirty(files);
+                            }
+                        }
+                    }
+                    PackDisablerUiAction::None => {}
+                }
+                Flow::Cancel
+            }
             ActiveScreen::None => Flow::Continue,
         }
     }
@@ -6710,9 +8968,19 @@ impl Hooks for Feet {
     fn screen_mouse_button_released_pre(
         &self,
         host: &dyn ClientHost,
-        _event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
+        event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
+            if event.screen.id == "chat" && event.button == 0 {
+                let mut st = self.lock_state();
+                if st.copy_chat.cancel_next_release {
+                    st.copy_chat.cancel_next_release = false;
+                    return Flow::Cancel;
+                }
+            }
+            if let Some(key_name) = mouse_button_to_key_name(event.button) {
+                return self.handle_slot_lock_release(host, &key_name);
+            }
             return Flow::Continue;
         }
         let files = host.config_files();
@@ -6737,9 +9005,13 @@ impl Hooks for Feet {
         match st.active_screen {
             ActiveScreen::ClickGui => {
                 let RuntimeState {
-                    config, click_gui, ..
+                    config,
+                    key_shortcuts,
+                    click_gui,
+                    ..
                 } = &mut *st;
-                if ui::on_mouse_drag(screen, mouse, event.button, config, click_gui) {
+                if ui::on_mouse_drag(screen, mouse, event.button, config, key_shortcuts, click_gui)
+                {
                     st.config_dirty = true;
                 }
                 Flow::Cancel
@@ -6755,7 +9027,7 @@ impl Hooks for Feet {
                 }
                 Flow::Cancel
             }
-            ActiveScreen::DyePreview => Flow::Cancel,
+            ActiveScreen::DyePreview | ActiveScreen::PackDisabler => Flow::Cancel,
             ActiveScreen::None => Flow::Continue,
         }
     }
@@ -6766,6 +9038,19 @@ impl Hooks for Feet {
         event: &mut ScreenMouseScrolledPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
+            if event.screen.id == "chat" {
+                let copy_on = self.lock_state().config.module_enabled("copy_chat", false);
+                if copy_on {
+                    let chat_opts = host.chat_options();
+                    let visible = copy_chat::chat_visible_lines(
+                        chat_opts.height_focused,
+                        chat_opts.line_spacing,
+                    );
+                    self.lock_state()
+                        .copy_chat
+                        .on_scroll(event.scroll[1], visible);
+                }
+            }
             let mut st = self.lock_state();
             if st.config.module_enabled("magical_power", false)
                 && let Some(pr) = st.magical_power.last_panel_rect
@@ -6810,7 +9095,12 @@ impl Hooks for Feet {
         let mut st = self.lock_state();
         if st.active_screen == ActiveScreen::ClickGui {
             let screen = st.screen_size_or_rect(event.screen.rect);
-            ui::on_scroll(screen, event.scroll[1], &mut st.click_gui);
+            let RuntimeState {
+                key_shortcuts,
+                click_gui,
+                ..
+            } = &mut *st;
+            ui::on_scroll(screen, event.scroll[1], key_shortcuts, click_gui);
             return Flow::Cancel;
         }
         if st.active_screen == ActiveScreen::DyePreview {
@@ -6819,6 +9109,10 @@ impl Hooks for Feet {
             } else {
                 st.dye_preview.scroll = st.dye_preview.scroll.saturating_sub(1);
             }
+            return Flow::Cancel;
+        }
+        if st.active_screen == ActiveScreen::PackDisabler {
+            st.pack_disabler.on_scroll(event.scroll[1]);
             return Flow::Cancel;
         }
         Flow::Continue
@@ -6830,44 +9124,9 @@ impl Hooks for Feet {
         event: &mut ScreenKeyPressedPreEvent<'_>,
     ) -> Flow {
         if host.mod_screen() != Some(MOD_ID) {
-            if self.kuudra_qol_in_kuudra.load(Ordering::Acquire)
-                && self
-                    .lock_state()
-                    .config
-                    .setting_bool("kuudra_qol", "shop_keybinds", false)
-                && let Some(digit_str) = event.key.strip_prefix("key.keyboard.")
-                && digit_str.len() == 1
-                && let Some(d) = digit_str.chars().next()
-                && ('1'..='9').contains(&d)
-                && host
-                    .screen_title()
-                    .is_some_and(|t| t.contains("Perk") || t.contains("Shop"))
-                && let Some(menu) = host.screen_menu()
-            {
-                let target_idx = (d as u8 - b'1') as usize;
-                let count = menu.slot_count(host).unwrap_or(0);
-                let kinds = menu.slot_kinds(host).unwrap_or_default();
-                let mut visible_idx = 0usize;
-                let mut matched_slot = None;
-                for idx in 0..count {
-                    if matches!(kinds.get(idx), Some(MenuSlotKind::Player(_))) {
-                        continue;
-                    }
-                    if let Some(Some(stack)) = menu.slot(host, idx) {
-                        let name = item_hover_name_plain(&stack, host);
-                        if !qol::is_useless_perk_slot(&name) {
-                            if visible_idx == target_idx {
-                                matched_slot = Some(idx);
-                                break;
-                            }
-                            visible_idx += 1;
-                        }
-                    }
-                }
-                if let Some(slot) = matched_slot {
-                    self.lock_state().pending_shop_click_slot = Some(slot);
-                    return Flow::Cancel;
-                }
+            if let Some(slot) = self.resolve_kuudra_shop_slot(host, event.key) {
+                self.lock_state().pending_shop_click_slot = Some(slot);
+                return Flow::Cancel;
             }
             let mut st = self.lock_state();
             if st.config.module_enabled("item_list", false) && st.item_list.search_focused {
@@ -6884,12 +9143,189 @@ impl Hooks for Feet {
                     st.item_list.search_focused = false;
                     return Flow::Cancel;
                 }
+                return Flow::Continue;
+            }
+            let (loadout_matched, loadout_action) = if st
+                .config
+                .module_enabled("loadout_keybinds", false)
+                && host
+                    .screen_title()
+                    .is_some_and(|t| loadout_keybinds::is_loadout_screen_title(&t))
+            {
+                let act = st.loadout_keybinds.action_for_key(event.key);
+                let fire = if !event.repeat {
+                    act.filter(|_| st.loadout_keybinds.can_click(host.millis()))
+                } else {
+                    None
+                };
+                (act.is_some(), fire)
+            } else {
+                (false, None)
+            };
+            drop(st);
+            if let Some(action) = loadout_action
+                && let Some(menu) = host.screen_menu()
+            {
+                let slots = collect_container_slots(host, &menu);
+                if let Some(slot_idx) = loadout_keybinds::resolve_action_slot(action, &slots) {
+                    self.lock_state().pending_loadout_click_slot = Some(slot_idx);
+                }
+            }
+            if loadout_matched {
+                return Flow::Cancel;
+            }
+            if self.handle_protect_hovered_slot(host, event.key, event.repeat) == Flow::Cancel {
+                return Flow::Cancel;
+            }
+            if self.handle_pack_disabler_whitelist_hovered(host, event.key, event.repeat)
+                == Flow::Cancel
+            {
+                return Flow::Cancel;
+            }
+            if let Some(menu) = host.screen_menu() {
+                let hovered_idx = menu.hovered_slot(host);
+                let kinds = menu.slot_kinds(host);
+                let hovered_pslot = hovered_idx.and_then(|idx| {
+                    kinds.as_ref().and_then(|k| match k.get(idx) {
+                        Some(MenuSlotKind::Player(pslot)) if *pslot <= 35 => Some(*pslot),
+                        _ => None,
+                    })
+                });
+                let lock_matches = {
+                    let st = self.lock_state();
+                    if st.config.module_enabled("slot_locking", false) {
+                        let lock_key = ui::slot_locking_key(&st.config);
+                        !is_unbound_key(&lock_key) && event.key.eq_ignore_ascii_case(&lock_key)
+                    } else {
+                        false
+                    }
+                };
+                if lock_matches {
+                    let mut st = self.lock_state();
+                    if hovered_pslot.is_some()
+                        || st.slot_locking.bind_key_held
+                        || (event.screen.id == "inventory" && event.screen.menu.is_none())
+                    {
+                        st.slot_locking.on_lock_key_pressed(hovered_pslot);
+                        return Flow::Cancel;
+                    }
+                } else {
+                    let (l_en, p_en) = {
+                        let st = self.lock_state();
+                        (
+                            st.config.module_enabled("slot_locking", false),
+                            st.config.module_enabled("protect_item", false),
+                        )
+                    };
+                    if l_en || p_en {
+                        let (drop_key, hotbar_keys) = resolve_vanilla_drop_and_hotbar(host);
+                        if event.key == drop_key {
+                            let hovered_stack =
+                                hovered_idx.and_then(|idx| menu.slot(host, idx).flatten());
+                            let now_ms = host.millis();
+                            let (cancel, sound) = {
+                                let mut st = self.lock_state();
+                                let l_drop = l_en
+                                    && st.config.setting_bool("slot_locking", "block_drop", true);
+                                let p_drop = p_en
+                                    && st.config.setting_bool("protect_item", "block_drop", true);
+                                if l_drop
+                                    && hovered_pslot.is_some_and(|s| st.slot_locking.is_locked(s))
+                                {
+                                    let snd = st.config.setting_bool("slot_locking", "alert_sound", true)
+                                        && st.slot_locking.should_play_feedback(now_ms);
+                                    (true, snd)
+                                } else if p_drop
+                                    && hovered_stack
+                                        .as_ref()
+                                        .is_some_and(|s| is_stack_protected(&st, s))
+                                {
+                                    let snd = st.config.setting_bool("protect_item", "alert_sound", true)
+                                        && st.protect_item.should_play_feedback(now_ms);
+                                    (true, snd)
+                                } else {
+                                    (false, false)
+                                }
+                            };
+                            if cancel {
+                                if sound {
+                                    let _ = host.play_local_sound(
+                                        &SoundPlay::ui("minecraft:block.note_block.bass"),
+                                        0,
+                                    );
+                                }
+                                return Flow::Cancel;
+                            }
+                        } else if let Some(hotbar_idx) =
+                            hotbar_keys.iter().position(|k| k == event.key)
+                        {
+                            let hotbar = hotbar_idx as u32;
+                            let screen_title = host.screen_title().unwrap_or_default();
+                            let hotbar_stack = kinds.as_ref().and_then(|k| {
+                                let idx = k
+                                    .iter()
+                                    .position(|kind| matches!(kind, MenuSlotKind::Player(s) if *s == hotbar))?;
+                                menu.slot(host, idx).flatten()
+                            });
+                            let now_ms = host.millis();
+                            let (cancel, sound) = {
+                                let mut st = self.lock_state();
+                                let p_menus = p_en
+                                    && st.config.setting_bool("protect_item", "block_menus", true);
+                                if l_en
+                                    && (hovered_pslot.is_some_and(|s| st.slot_locking.is_locked(s))
+                                        || st.slot_locking.is_locked(hotbar))
+                                {
+                                    let snd = st.config.setting_bool("slot_locking", "alert_sound", true)
+                                        && st.slot_locking.should_play_feedback(now_ms);
+                                    (true, snd)
+                                } else if p_menus
+                                    && hovered_idx.is_some()
+                                    && hovered_pslot.is_none()
+                                    && is_dangerous_menu_title(&screen_title)
+                                    && hotbar_stack
+                                        .as_ref()
+                                        .is_some_and(|s| is_stack_protected(&st, s))
+                                {
+                                    let snd = st.config.setting_bool("protect_item", "alert_sound", true)
+                                        && st.protect_item.should_play_feedback(now_ms);
+                                    (true, snd)
+                                } else {
+                                    (false, false)
+                                }
+                            };
+                            if cancel {
+                                if sound {
+                                    let _ = host.play_local_sound(
+                                        &SoundPlay::ui("minecraft:block.note_block.bass"),
+                                        0,
+                                    );
+                                }
+                                return Flow::Cancel;
+                            }
+                        }
+                    }
+                }
             }
             return Flow::Continue;
         }
+        let files = host.config_files();
         let mut st = self.lock_state();
-        if st.active_screen == ActiveScreen::ClickGui && ui::on_key(event.key, &mut st.click_gui) {
-            return Flow::Cancel;
+        if st.active_screen == ActiveScreen::ClickGui {
+            let handled = {
+                let RuntimeState {
+                    config,
+                    loadout_keybinds,
+                    key_shortcuts,
+                    click_gui,
+                    ..
+                } = &mut *st;
+                ui::on_key(event.key, config, loadout_keybinds, key_shortcuts, click_gui)
+            };
+            if let Some(action) = handled {
+                st.apply_ui_action(action, files);
+                return Flow::Cancel;
+            }
         }
         if st.active_screen == ActiveScreen::DyePreview
             && st.dye_preview.search_focused
@@ -6899,11 +9335,29 @@ impl Hooks for Feet {
             st.dye_preview.scroll = 0;
             return Flow::Cancel;
         }
-        // Let Escape fall through so Horizon closes the mod screen natively.
+        if st.active_screen == ActiveScreen::PackDisabler
+            && let Some(action) = st.pack_disabler.on_key(event.key)
+        {
+            if action == PackDisablerUiAction::Dirty {
+                st.flush_if_dirty(files);
+            }
+            return Flow::Cancel;
+        }
         if event.key == "key.keyboard.escape" {
             return Flow::Continue;
         }
         Flow::Cancel
+    }
+
+    fn screen_key_released_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut ScreenKeyReleasedPreEvent<'_>,
+    ) -> Flow {
+        if host.mod_screen() == Some(MOD_ID) {
+            return Flow::Continue;
+        }
+        self.handle_slot_lock_release(host, event.key)
     }
 
     fn screen_char_typed_pre(
@@ -6925,9 +9379,21 @@ impl Hooks for Feet {
             }
             return Flow::Continue;
         }
+        let files = host.config_files();
         let mut st = self.lock_state();
-        if st.active_screen == ActiveScreen::ClickGui && ui::on_char(event.c, &mut st.click_gui) {
-            return Flow::Cancel;
+        if st.active_screen == ActiveScreen::ClickGui {
+            let handled = {
+                let RuntimeState {
+                    key_shortcuts,
+                    click_gui,
+                    ..
+                } = &mut *st;
+                ui::on_char(event.c, key_shortcuts, click_gui)
+            };
+            if let Some(action) = handled {
+                st.apply_ui_action(action, files);
+                return Flow::Cancel;
+            }
         }
         if st.active_screen == ActiveScreen::DyePreview
             && st.dye_preview.search_focused
@@ -6938,19 +9404,31 @@ impl Hooks for Feet {
             st.dye_preview.scroll = 0;
             return Flow::Cancel;
         }
+        if st.active_screen == ActiveScreen::PackDisabler && st.pack_disabler.focused_field.is_some()
+        {
+            if st.pack_disabler.on_char(event.c) == PackDisablerUiAction::Dirty {
+                st.flush_if_dirty(files);
+            }
+            return Flow::Cancel;
+        }
         Flow::Continue
     }
 
-    fn screen_closing(&self, host: &dyn ClientHost, _event: &mut ScreenClosingEvent<'_>) {
+    fn screen_closing(&self, host: &dyn ClientHost, event: &mut ScreenClosingEvent<'_>) {
         if host.mod_screen() != Some(MOD_ID) {
             let files = host.config_files();
             let mut st = self.lock_state();
+            if event.screen.id == "chat" {
+                st.copy_chat.reset_scroll();
+                st.copy_chat.cancel_next_release = false;
+            }
             st.croesus.on_screen_closed();
             st.sack_value.on_screen_closed();
             st.magical_power.on_screen_closed();
             st.item_list.clear_layout();
             st.item_list.search_focused = false;
             st.timecharm.last_panel_rect = None;
+            st.slot_locking.on_screen_closed();
             st.flush_if_dirty(files);
             return;
         }
@@ -6959,9 +9437,22 @@ impl Hooks for Feet {
         st.active_screen = ActiveScreen::None;
         st.pending_close = false;
         st.click_gui.search_focused = false;
+        st.click_gui.listening_keybind = None;
+        {
+            let RuntimeState {
+                click_gui,
+                key_shortcuts,
+                ..
+            } = &mut *st;
+            ui::finish_editing_shortcut_cmd(click_gui, key_shortcuts);
+        }
         st.dye_preview.search_focused = false;
+        st.pack_disabler.focused_field = None;
         ui::on_mouse_up(&mut st.click_gui);
         hud::editor_mouse_up(&mut st.hud_editor);
         st.flush_if_dirty(files);
     }
 }
+
+#[cfg(test)]
+mod comment_ratchet_test;
