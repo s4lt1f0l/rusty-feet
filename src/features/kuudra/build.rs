@@ -86,6 +86,14 @@ impl BuildState {
         self.lucky_build_procs = 0;
     }
 
+    pub fn mark_complete(&mut self) {
+        self.overall_pct = 100.0;
+        self.active_piles.clear();
+        self.estimated_rate_per_sec = 0.0;
+        self.last_sample_pct = 100.0;
+        self.last_sample_ms = 0;
+    }
+
     pub fn update_live_piles(&mut self, piles: Vec<LiveBuildPile>, now_ms: u64) {
         let overall = if piles.is_empty() {
             self.overall_pct
@@ -275,5 +283,25 @@ mod tests {
         assert_eq!(parse_build_pct("PROGRESS: 42%"), Some(42.0));
         assert_eq!(parse_build_pct("§a§l100%"), Some(100.0));
         assert_eq!(parse_build_pct("No percent"), None);
+    }
+
+    #[test]
+    fn mark_complete_resolves_stuck_97_pct_state() {
+        let mut st = BuildState::default();
+        st.update_live_piles(
+            vec![LiveBuildPile {
+                pos: [-98.5, 78.4, -113.5],
+                label: "PROGRESS: 97%".into(),
+                pct: 97.0,
+            }],
+            1_000,
+        );
+        st.estimated_rate_per_sec = 5.0;
+        st.update_live_piles(Vec::new(), 2_000);
+        assert_eq!(st.overall_pct, 97.0);
+        st.mark_complete();
+        assert_eq!(st.overall_pct, 100.0);
+        assert!(st.active_piles.is_empty());
+        assert_eq!(st.eta_seconds(), None);
     }
 }

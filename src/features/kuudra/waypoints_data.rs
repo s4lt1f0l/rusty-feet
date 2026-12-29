@@ -1,5 +1,6 @@
 use crate::core::json::{JsonValue, parse_json};
 use mod_api::{ConfigFiles, ConfigPath};
+use std::collections::HashSet;
 
 pub const KUUDRA_WAYPOINTS_REL_PATH: &str = "feet/kuudra-waypoints.json";
 const MAX_WAYPOINTS_BYTES: usize = 256 * 1024;
@@ -39,20 +40,28 @@ pub struct PearlWaypointDef {
     pub landing_offset_ticks: f32,
     pub require_missing_pre: Option<u8>,
     pub hide_for_missing_pre: Option<u8>,
+    pub pile_id: Option<u8>,
 }
 
 impl PearlWaypointDef {
-    pub fn should_show(&self, missing_pre_id: Option<u8>) -> bool {
-        if let Some(req) = self.require_missing_pre {
-            return match missing_pre_id {
-                Some(m) => m == req,
-                None => req == 6,
-            };
-        }
+    pub fn should_show(&self, missing_pre_id: Option<u8>, completed_pile_ids: &HashSet<u8>) -> bool {
         if let Some(hide) = self.hide_for_missing_pre
             && missing_pre_id == Some(hide)
         {
             return false;
+        }
+        if let Some(pid) = self.pile_id
+            && completed_pile_ids.contains(&pid)
+        {
+            return false;
+        }
+        if let Some(req) = self.require_missing_pre {
+            if let Some(m) = missing_pre_id
+                && !completed_pile_ids.contains(&m)
+            {
+                return m == req;
+            }
+            return true;
         }
         true
     }
@@ -80,6 +89,7 @@ fn flat_wp(
     target: [f64; 3],
     require_missing_pre: Option<u8>,
     hide_for_missing_pre: Option<u8>,
+    pile_id: Option<u8>,
 ) -> PearlWaypointDef {
     PearlWaypointDef {
         label: label.to_owned(),
@@ -88,10 +98,11 @@ fn flat_wp(
         landing_offset_ticks: 0.0,
         require_missing_pre,
         hide_for_missing_pre,
+        pile_id,
     }
 }
 
-fn sky_wp(label: &str, target: [f64; 3]) -> PearlWaypointDef {
+fn sky_wp(label: &str, target: [f64; 3], pile_id: Option<u8>) -> PearlWaypointDef {
     PearlWaypointDef {
         label: label.to_owned(),
         target,
@@ -99,6 +110,7 @@ fn sky_wp(label: &str, target: [f64; 3]) -> PearlWaypointDef {
         landing_offset_ticks: 0.0,
         require_missing_pre: None,
         hide_for_missing_pre: None,
+        pile_id,
     }
 }
 
@@ -114,7 +126,13 @@ fn double_wp(
         landing_offset_ticks: DOUBLE_LANDING_OFFSET_TICKS,
         require_missing_pre: None,
         hide_for_missing_pre,
+        pile_id: None,
     }
+}
+
+pub fn pile_target_for_id(drop_off_piles: &[DropOffPile; 6], no_pre_id: u8) -> Option<(&'static str, [f64; 3])> {
+    let pile = drop_off_piles.iter().find(|p| p.no_pre_id == no_pre_id)?;
+    Some((pile.name, [pile.pos[0].trunc(), 79.0, pile.pos[2].trunc()]))
 }
 
 pub fn default_drop_off_piles() -> [DropOffPile; 6] {
@@ -161,7 +179,7 @@ pub fn default_pearl_areas() -> Vec<PearlArea> {
             min_z: -153.0,
             max_z: -133.0,
             waypoints: vec![
-                flat_wp("X - X", PILE_X, None, None),
+                flat_wp("X - X", PILE_X, None, None, Some(1)),
                 double_wp("X - Square", DOUBLE_SQUARE, None),
             ],
             stand_blocks: vec![[-135, 77, -139]],
@@ -173,8 +191,8 @@ pub fn default_pearl_areas() -> Vec<PearlArea> {
             min_z: -133.0,
             max_z: -103.0,
             waypoints: vec![
-                flat_wp("X Cannon", PILE_X_CANNON, None, None),
-                sky_wp("Sky X Cannon", PILE_X_CANNON),
+                flat_wp("X Cannon", PILE_X_CANNON, None, None, Some(2)),
+                sky_wp("Sky X Cannon", PILE_X_CANNON, Some(2)),
             ],
             stand_blocks: vec![[-131, 78, -115], [-135, 78, -129]],
         },
@@ -185,12 +203,12 @@ pub fn default_pearl_areas() -> Vec<PearlArea> {
             min_z: -94.0,
             max_z: -78.0,
             waypoints: vec![
-                flat_wp("Square - X", PILE_X, Some(1), None),
-                flat_wp("Square - XC", PILE_X_CANNON, Some(2), None),
-                flat_wp("Square - Slash", PILE_SLASH, Some(4), None),
-                flat_wp("Square - Equals", PILE_EQUALS, Some(5), None),
-                flat_wp("Square - Tri", PILE_TRIANGLE, Some(6), None),
-                flat_wp("Square - Shop", PILE_SHOP, Some(7), None),
+                flat_wp("Square - X", PILE_X, Some(1), None, Some(1)),
+                flat_wp("Square - XC", PILE_X_CANNON, Some(2), None, Some(2)),
+                flat_wp("Square - Slash", PILE_SLASH, Some(4), None, Some(4)),
+                flat_wp("Square - Equals", PILE_EQUALS, Some(5), None, Some(5)),
+                flat_wp("Square - Tri", PILE_TRIANGLE, Some(6), None, Some(6)),
+                flat_wp("Square - Shop", PILE_SHOP, Some(7), None, Some(7)),
             ],
             stand_blocks: vec![[-141, 78, -91], [-142, 77, -87]],
         },
@@ -201,7 +219,7 @@ pub fn default_pearl_areas() -> Vec<PearlArea> {
             min_z: -92.0,
             max_z: -62.0,
             waypoints: vec![
-                flat_wp("Slash - Slash", PILE_SLASH, None, None),
+                flat_wp("Slash - Slash", PILE_SLASH, None, None, Some(4)),
                 double_wp("Slash - XC", DOUBLE_X_CANNON, Some(2)),
                 double_wp("Slash - Square", DOUBLE_SQUARE, Some(3)),
             ],
@@ -214,7 +232,7 @@ pub fn default_pearl_areas() -> Vec<PearlArea> {
             min_z: -105.0,
             max_z: -62.0,
             waypoints: vec![
-                flat_wp("Equals - Equals", PILE_EQUALS, None, None),
+                flat_wp("Equals - Equals", PILE_EQUALS, None, None, Some(5)),
                 double_wp("Equals - Shop", DOUBLE_SHOP, None),
             ],
             stand_blocks: vec![[-66, 76, -87]],
@@ -226,7 +244,7 @@ pub fn default_pearl_areas() -> Vec<PearlArea> {
             min_z: -126.0,
             max_z: -105.0,
             waypoints: vec![
-                flat_wp("Tri - Tri", PILE_TRIANGLE, None, None),
+                flat_wp("Tri - Tri", PILE_TRIANGLE, None, None, Some(6)),
                 double_wp("Tri - Shop", DOUBLE_SHOP, None),
             ],
             stand_blocks: vec![[-68, 77, -123]],
@@ -238,8 +256,8 @@ pub fn default_pearl_areas() -> Vec<PearlArea> {
             min_z: -153.0,
             max_z: -126.0,
             waypoints: vec![
-                flat_wp("Shop - Shop", PILE_SHOP, None, None),
-                sky_wp("Sky Shop", PILE_SHOP),
+                flat_wp("Shop - Shop", PILE_SHOP, None, None, Some(7)),
+                sky_wp("Sky Shop", PILE_SHOP, Some(7)),
             ],
             stand_blocks: vec![[-86, 78, -129], [-71, 79, -135]],
         },
@@ -269,10 +287,11 @@ impl Default for KuudraWaypoints {
             drop_off,
             pearl_areas: default_pearl_areas(),
             etherwarp_spots: vec![
-                [-98.0, 79.0, -106.0],
-                [-106.0, 79.0, -106.0],
-                [-102.0, 79.0, -112.0],
-                [-102.0, 79.0, -99.0],
+                [-139.5, 78.0, -90.5],
+                [-129.5, 78.0, -114.5],
+                [-87.5, 78.0, -127.5],
+                [-70.5, 78.0, -134.5],
+                [-134.5, 78.0, -127.5],
             ],
             stun_spot: [-161.0, 49.0, -186.0],
             dps_spots: vec![
@@ -407,9 +426,17 @@ mod tests {
             assert!(pile.pos[2] >= -115.0 && pile.pos[2] <= -98.0, "{} z={}", pile.name, pile.pos[2]);
         }
         assert_eq!(wp.pearl_areas.len(), 7);
+        let empty = HashSet::new();
         let sq = wp.pearl_areas.iter().find(|a| a.name == "square").expect("square area");
-        assert!(sq.waypoints.iter().any(|w| w.should_show(Some(1)) && w.target == PILE_X));
-        assert!(sq.waypoints.iter().any(|w| w.should_show(None) && w.target == PILE_TRIANGLE));
-        assert!(!sq.waypoints.iter().any(|w| w.should_show(Some(7)) && w.target == PILE_X));
+        assert!(sq.waypoints.iter().any(|w| w.should_show(Some(1), &empty) && w.target == PILE_X));
+        assert!(sq.waypoints.iter().any(|w| w.should_show(None, &empty) && w.target == PILE_TRIANGLE));
+        assert!(sq.waypoints.iter().any(|w| w.should_show(None, &empty) && w.target == PILE_SHOP));
+        assert!(!sq.waypoints.iter().any(|w| w.should_show(Some(7), &empty) && w.target == PILE_X));
+
+        let mut placed = HashSet::new();
+        placed.insert(1_u8);
+        assert!(!sq.waypoints.iter().any(|w| w.should_show(Some(1), &placed) && w.target == PILE_X));
+        assert!(sq.waypoints.iter().any(|w| w.should_show(Some(1), &placed) && w.target == PILE_SHOP));
+        assert!(pile_target_for_id(&wp.drop_off_piles, 2).is_some_and(|(n, p)| n == "X Cannon" && p == PILE_X_CANNON));
     }
 }

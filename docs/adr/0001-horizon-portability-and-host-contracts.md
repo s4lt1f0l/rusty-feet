@@ -5,7 +5,7 @@
 
 ## Context
 
-Feet-Horizon targets Horizon Nightlies (`nightly-2026-12-25-0342a42`, MC `26.4.1`) with zero `[[native.mixin]]` declarations so the mod stays `Nightly compatibility: portable`. Several host-boundary constants and control-flow choices encode constraints from Horizon's runtime API rather than being obvious from local code.
+Feet-Horizon targets Horizon Nightlies (`nightly-2026-12-28-0ee5716`, MC `26.4.1`, commit `0ee5716f88bfaa425dfff7755b64244b5e99f17d`, mixins pin `4b21053b491513f3991272cca1898e39889de06c`). Core features stay on portable `horizon-mod-api` hooks; only opt-in `PackDisabler` and `DyePreview` declare `[[native.mixin]]` targets (exact-build-only). Several host-boundary constants and control-flow choices encode constraints from Horizon's runtime API rather than being obvious from local code.
 
 ## Decisions
 

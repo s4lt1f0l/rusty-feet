@@ -10,7 +10,6 @@ pub const USELESS_PERKS: &[&str] = &[
     "Steady Hands",
     "Bomberman",
     "Auto Revive",
-    "Human Cannonball",
     "Elle's Lava Rod",
     "Elle's Pickaxe",
 ];
@@ -74,7 +73,8 @@ pub fn should_hide_gui_layer(
     if !in_kuudra {
         return false;
     }
-    (hide_boss_bar && layer_id == "boss_overlay") || (hide_title && layer_id == "title")
+    let stripped = layer_id.strip_prefix("minecraft:").unwrap_or(layer_id);
+    (hide_boss_bar && stripped == "boss_overlay") || (hide_title && stripped == "title")
 }
 
 pub fn should_hide_armor_stand(in_kuudra: bool, custom_name: Option<&str>) -> bool {
@@ -84,11 +84,37 @@ pub fn should_hide_armor_stand(in_kuudra: bool, custom_name: Option<&str>) -> bo
     let Some(raw) = custom_name else {
         return false;
     };
-    let lower = clean_hypixel_text(raw).to_ascii_lowercase();
+    let lower = clean_hypixel_text(raw).trim().to_ascii_lowercase();
+    if lower.contains("cannon") {
+        return false;
+    }
     lower.is_empty()
+        || lower == "supplies"
+        || lower == "build"
         || lower.contains("click to pick")
         || lower.contains("right click")
+        || lower.contains("right-click")
+        || lower.contains("left click")
+        || lower.contains("left-click")
         || lower.contains("drop off")
+        || lower.contains("hook closer")
+        || lower.contains("bring supply")
+        || lower.contains("bring supplies")
+        || lower.contains("place supply")
+        || lower.contains("place supplies")
+        || lower.contains("click to place")
+        || lower.contains("supplies received")
+        || lower.contains("supplies needed")
+        || lower.contains("to build")
+        || lower.contains("build progress")
+        || lower.contains("build pile")
+        || lower.contains("supply pile")
+        || lower.contains("progress:")
+        || lower.contains("unfinished")
+        || lower.contains("hold shift")
+        || lower.contains("hold sneak")
+        || ((lower.contains("shift") || lower.contains("sneak"))
+            && (lower.contains("click") || lower.contains("punch") || lower.contains("build")))
 }
 
 #[allow(dead_code)]
@@ -226,10 +252,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn useless_perk_filter_matches_all_six_perks() {
+    fn useless_perk_filter_matches_useless_perks_and_keeps_human_cannonball() {
         for perk in USELESS_PERKS {
             assert!(is_useless_perk_slot(&format!("§c{perk} I")), "missed {perk}");
         }
+        assert!(!is_useless_perk_slot("§aHuman Cannonball I"));
         assert!(!is_useless_perk_slot("§aFresh Tools I"));
         assert!(!is_useless_perk_slot("§aAccelerated Shot I"));
     }
@@ -265,12 +292,30 @@ mod tests {
     fn visual_hider_predicates_filter_only_in_kuudra() {
         assert!(!should_hide_gui_layer(false, "boss_overlay", true, true));
         assert!(should_hide_gui_layer(true, "boss_overlay", true, false));
+        assert!(should_hide_gui_layer(true, "minecraft:boss_overlay", true, false));
         assert!(!should_hide_gui_layer(true, "boss_overlay", false, true));
+        assert!(!should_hide_gui_layer(true, "minecraft:boss_overlay", false, true));
         assert!(should_hide_gui_layer(true, "title", false, true));
+        assert!(should_hide_gui_layer(true, "minecraft:title", false, true));
+        assert!(!should_hide_gui_layer(false, "minecraft:title", true, true));
 
         assert!(!should_hide_armor_stand(false, Some("Click to pick up")));
         assert!(should_hide_armor_stand(true, Some("§eClick to pick up!")));
+        assert!(should_hide_armor_stand(true, Some("§e§lSHIFT + CLICK TO BUILD")));
+        assert!(should_hide_armor_stand(true, Some("§e§lSHIFT+CLICK BUILD")));
+        assert!(should_hide_armor_stand(true, Some("§e§lSNEAK + CLICK TO BUILD")));
+        assert!(should_hide_armor_stand(true, Some("§e§lPUNCH TO BUILD")));
+        assert!(should_hide_armor_stand(true, Some("§c§lPROGRESS: §e§l47%")));
+        assert!(should_hide_armor_stand(true, Some("§a§lPROGRESS: §a§lCOMPLETE")));
+        assert!(should_hide_armor_stand(true, Some("§e§lUNFINISHED")));
+        assert!(should_hide_armor_stand(true, Some("§cBRING SUPPLIES HERE")));
+        assert!(should_hide_armor_stand(true, Some("§ePLACE SUPPLIES")));
+        assert!(!should_hide_armor_stand(false, Some("§e§lSHIFT + CLICK TO BUILD")));
         assert!(!should_hide_armor_stand(true, Some("Elle")));
+        assert!(!should_hide_armor_stand(true, Some("[NPC] Elle")));
+        assert!(!should_hide_armor_stand(true, Some("CANNON")));
+        assert!(!should_hide_armor_stand(true, Some("§eRight-Click Cannon")));
+        assert!(!should_hide_armor_stand(true, Some("[Lv100] Kuudra Knocker")));
 
         assert!(!should_cancel_explosion_particle(false, "minecraft:explosion"));
         assert!(should_cancel_explosion_particle(true, "minecraft:explosion_emitter"));

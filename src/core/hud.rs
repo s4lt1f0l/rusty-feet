@@ -1,11 +1,16 @@
 use crate::core::config::{FeetConfig, HudPosition, MOD_VERSION};
 use mod_api::DrawContext;
 
-pub const BANNER_TEXT: &str = concat!("Feet ", "0.1.0");
-const BANNER_PAD_X: f32 = 4.0;
-const BANNER_PAD_Y: f32 = 3.0;
 const LINE_HEIGHT: f32 = 9.0;
 const LINE_GAP: f32 = 1.0;
+const MIN_HUD_SCALE: f32 = 0.5;
+const MAX_HUD_SCALE: f32 = 3.0;
+const SCROLL_SCALE_STEP: f32 = 0.1;
+const KEY_SCALE_STEP: f32 = 0.1;
+const DRAG_SCALE_STEP: f32 = 0.05;
+const SCALE_HANDLE_SIZE: f32 = 7.0;
+const SCALE_BADGE_MS: u64 = 900;
+const NUDGE_STEP: f32 = 5.0;
 
 pub struct HudSpec {
     pub id: &'static str,
@@ -13,18 +18,6 @@ pub struct HudSpec {
     pub default_pos: HudPosition,
     pub preview_text: &'static str,
 }
-
-pub const BANNER_HUD: HudSpec = HudSpec {
-    id: "feet_banner",
-    title: "Feet Banner",
-    default_pos: HudPosition {
-        rx: 0.008,
-        ry: 0.012,
-        scale: 1.0,
-        enabled: true,
-    },
-    preview_text: BANNER_TEXT,
-};
 
 pub const CPS_HUD: HudSpec = HudSpec {
     id: "cps_counter",
@@ -519,7 +512,6 @@ pub const TIMECHARM_HUD: HudSpec = HudSpec {
 };
 
 pub const ALL_HUDS: &[HudSpec] = &[
-    BANNER_HUD,
     CPS_HUD,
     RAGNAROCK_HUD,
     ULTRA_RARE_HUD,
@@ -570,9 +562,20 @@ pub struct DragState {
     pub box_size: [f32; 2],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResizeState {
+    pub hud_id: &'static str,
+    pub anchor: [f32; 2],
+    pub base_size: [f32; 2],
+    pub grab_offset: [f32; 2],
+}
+
 #[derive(Debug, Default)]
 pub struct HudEditorState {
     pub dragging: Option<DragState>,
+    pub resizing: Option<ResizeState>,
+    pub selected: Option<&'static str>,
+    pub scale_badge_until_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -633,12 +636,51 @@ pub fn back_button_rect(screen: [f32; 2]) -> [f32; 4] {
     [(screen[0] - w) * 0.5, (screen[1] - 34.0).max(32.0), w, h]
 }
 
+const BANNER_PAD_X: f32 = 4.0;
+const BANNER_PAD_Y: f32 = 3.0;
+
 fn global_hud_scale(cfg: &FeetConfig) -> f32 {
     cfg.setting_number("click_gui", "hud_scale", 0.5, 2.0, 1.0) as f32
 }
 
-fn banner_visible(cfg: &FeetConfig) -> bool {
-    cfg.setting_bool("click_gui", "banner_hud", true)
+pub fn scale_handle_rect(rect: [f32; 4]) -> [f32; 4] {
+    [
+        rect[0] + rect[2] - 4.0,
+        rect[1] + rect[3] - 4.0,
+        SCALE_HANDLE_SIZE,
+        SCALE_HANDLE_SIZE,
+    ]
+}
+
+fn quantize_scale(scale: f32, step: f32) -> f32 {
+    if !scale.is_finite() {
+        return 1.0;
+    }
+    ((scale / step).round() * step).clamp(MIN_HUD_SCALE, MAX_HUD_SCALE)
+}
+
+fn apply_hud_scale(
+    cfg: &mut FeetConfig,
+    spec: &HudSpec,
+    screen: [f32; 2],
+    base_size: [f32; 2],
+    new_scale: f32,
+    keep_top_left: Option<[f32; 2]>,
+) -> bool {
+    let mut pos = cfg.hud_pos(spec.id, spec.default_pos);
+    let clamped = new_scale.clamp(MIN_HUD_SCALE, MAX_HUD_SCALE);
+    let changed = (pos.scale - clamped).abs() > 1e-4;
+    pos.scale = clamped;
+    if let Some([ax, ay]) = keep_top_left {
+        let eff_scale = (clamped * global_hud_scale(cfg)).clamp(MIN_HUD_SCALE, MAX_HUD_SCALE);
+        let scaled_w = (base_size[0].max(1.0) * eff_scale).min(screen[0].max(1.0));
+        let scaled_h = (base_size[1].max(1.0) * eff_scale).min(screen[1].max(1.0));
+        let (rx, ry) = drag_to_proportional([ax, ay], [0.0, 0.0], screen, [scaled_w, scaled_h]);
+        pos.rx = rx;
+        pos.ry = ry;
+    }
+    cfg.set_hud_pos(spec.id, pos);
+    changed
 }
 
 fn lines_base_size(max_text_width: f32, line_count: usize) -> [f32; 2] {
@@ -666,22 +708,6 @@ pub fn hud_box_on_screen(
     let base = lines_base_size(text_width, line_count);
     let rect = hud_rect(&effective, screen, base);
     (stored, rect, scale)
-}
-
-pub fn render_huds(draw: &mut dyn DrawContext, cfg: &FeetConfig) {
-    if !banner_visible(cfg) {
-        return;
-    }
-    let screen = draw.size();
-    let tw = draw.text_width(BANNER_TEXT);
-    let (_, rect, scale) = hud_box_on_screen(&BANNER_HUD, cfg, screen, tw);
-    draw.text_scaled(
-        BANNER_TEXT,
-        [rect[0] + BANNER_PAD_X * scale, rect[1] + BANNER_PAD_Y * scale],
-        0xFFFF_FFFF,
-        true,
-        scale,
-    );
 }
 
 pub fn render_lines_hud(
@@ -768,11 +794,12 @@ pub fn render_hud_editor(
     cfg: &FeetConfig,
     editor: &HudEditorState,
     mouse: [f32; 2],
+    now_ms: u64,
 ) {
     let screen = draw.size();
     draw.fill([0.0, 0.0, screen[0], screen[1]], 0x6600_0000);
 
-    let hint = "Feet HUD Editor — Drag HUDs to move • Esc to save & close";
+    let hint = "Feet HUD Editor — Drag to move • Scroll / corner handle / +/- to resize • Esc to save";
     let hint_w = draw.text_width(hint) + 16.0;
     let hint_x = (screen[0] - hint_w) * 0.5;
     draw.fill([hint_x, 8.0, hint_w, 18.0], 0xCC16_1822);
@@ -780,24 +807,28 @@ pub fn render_hud_editor(
 
     for spec in ALL_HUDS {
         let tw = max_preview_width(draw, spec.preview_text);
-        let (_, rect, scale) = hud_box_on_screen(spec, cfg, screen, tw);
+        let (stored, rect, scale) = hud_box_on_screen(spec, cfg, screen, tw);
         let is_drag = editor.dragging.is_some_and(|d| d.hud_id == spec.id);
+        let is_resize = editor.resizing.is_some_and(|r| r.hud_id == spec.id);
+        let is_selected = editor.selected == Some(spec.id);
         let is_hover = point_in_rect(mouse, rect);
-        let bg = if is_drag {
+        let bg = if is_drag || is_resize {
             0xAA2E_204A
-        } else if is_hover {
+        } else if is_selected || is_hover {
             0x9924_283B
         } else {
             0x7716_1822
         };
-        let border = if is_drag || is_hover {
+        let border = if is_selected {
+            0xFFC4_B5FD
+        } else if is_drag || is_resize || is_hover {
             0xFFA7_8BFA
         } else {
             0xFF6B_7280
         };
         draw.fill(rect, bg);
         draw_border(draw, rect, border);
-        if is_drag || is_hover {
+        if is_selected || is_drag || is_resize || is_hover {
             draw.text(spec.title, [rect[0], (rect[1] - 10.0).max(0.0)], border, true);
         }
         let step = (LINE_HEIGHT + LINE_GAP) * scale;
@@ -812,6 +843,33 @@ pub fn render_hud_editor(
                 true,
                 scale,
             );
+        }
+        if is_selected {
+            let handle = scale_handle_rect(rect);
+            let h_hover = point_in_rect(mouse, handle);
+            let h_fill = if is_resize || h_hover {
+                0xFFC4_B5FD
+            } else {
+                0xFFA7_8BFA
+            };
+            draw.fill(handle, h_fill);
+            draw_border(draw, handle, 0xFF11_131D);
+            if is_resize || now_ms < editor.scale_badge_until_ms {
+                let badge = format!("{:.0}%", (stored.scale * 100.0).round());
+                let bw = draw.text_width(&badge) + 8.0;
+                let bh = LINE_HEIGHT + 4.0;
+                let mut bx = rect[0] + rect[2] + 4.0;
+                let mut by = rect[1] + rect[3] + 4.0;
+                if bx + bw > screen[0] {
+                    bx = (rect[0] + rect[2] - bw).max(0.0);
+                }
+                if by + bh > screen[1] {
+                    by = (rect[1] + rect[3] - bh - 4.0).max(0.0);
+                }
+                draw.fill([bx, by, bw, bh], 0xDD11_131D);
+                draw_border(draw, [bx, by, bw, bh], 0xFFA7_8BFA);
+                draw.text(&badge, [bx + 4.0, by + 2.0], 0xFFFF_FFFF, true);
+            }
         }
     }
 
@@ -851,30 +909,57 @@ pub fn editor_mouse_down(
     cfg: &FeetConfig,
     editor: &mut HudEditorState,
     text_widths: &[f32],
+    now_ms: u64,
 ) -> EditorAction {
     if button != 0 {
         return EditorAction::None;
     }
     if point_in_rect(mouse, back_button_rect(screen)) {
         editor.dragging = None;
+        editor.resizing = None;
+        editor.selected = None;
         return EditorAction::OpenClickGui;
     }
 
-    let mut boxes: Vec<(&'static str, [f32; 4])> = Vec::with_capacity(ALL_HUDS.len());
+    let mut boxes: Vec<(&'static str, [f32; 4], [f32; 2])> = Vec::with_capacity(ALL_HUDS.len());
     for (idx, spec) in ALL_HUDS.iter().enumerate() {
         let tw = text_widths.get(idx).copied().unwrap_or(60.0);
         let (_, rect, _) = hud_box_on_screen(spec, cfg, screen, tw);
-        boxes.push((spec.id, rect));
+        let base = lines_base_size(tw, spec.preview_text.lines().count().max(1));
+        boxes.push((spec.id, rect, base));
     }
 
-    if let Some(id) = hit_test_hud(mouse, &boxes)
-        && let Some((_, rect)) = boxes.iter().find(|(k, _)| *k == id)
+    if let Some(sel_id) = editor.selected
+        && let Some(&(_, rect, base_size)) = boxes.iter().find(|(k, _, _)| *k == sel_id)
+        && point_in_rect(mouse, scale_handle_rect(rect))
     {
+        editor.dragging = None;
+        editor.resizing = Some(ResizeState {
+            hud_id: sel_id,
+            anchor: [rect[0], rect[1]],
+            base_size,
+            grab_offset: [rect[0] + rect[2] - mouse[0], rect[1] + rect[3] - mouse[1]],
+        });
+        editor.scale_badge_until_ms = now_ms.saturating_add(SCALE_BADGE_MS);
+        return EditorAction::None;
+    }
+
+    let hit_items: Vec<(&'static str, [f32; 4])> =
+        boxes.iter().map(|(id, rect, _)| (*id, *rect)).collect();
+    if let Some(id) = hit_test_hud(mouse, &hit_items)
+        && let Some((_, rect, _)) = boxes.iter().find(|(k, _, _)| *k == id)
+    {
+        editor.selected = Some(id);
+        editor.resizing = None;
         editor.dragging = Some(DragState {
             hud_id: id,
             offset: [mouse[0] - rect[0], mouse[1] - rect[1]],
             box_size: [rect[2], rect[3]],
         });
+    } else {
+        editor.selected = None;
+        editor.dragging = None;
+        editor.resizing = None;
     }
     EditorAction::None
 }
@@ -884,10 +969,27 @@ pub fn editor_mouse_drag(
     mouse: [f32; 2],
     button: i32,
     cfg: &mut FeetConfig,
-    editor: &HudEditorState,
+    editor: &mut HudEditorState,
+    now_ms: u64,
 ) -> EditorAction {
     if button != 0 {
         return EditorAction::None;
+    }
+    if let Some(rz) = editor.resizing {
+        let Some(spec) = ALL_HUDS.iter().find(|s| s.id == rz.hud_id) else {
+            return EditorAction::None;
+        };
+        let g_scale = global_hud_scale(cfg).max(0.1);
+        let by_w = (mouse[0] - rz.anchor[0] + rz.grab_offset[0]) / (rz.base_size[0].max(1.0) * g_scale);
+        let by_h = (mouse[1] - rz.anchor[1] + rz.grab_offset[1]) / (rz.base_size[1].max(1.0) * g_scale);
+        let target = quantize_scale(by_w.max(by_h), DRAG_SCALE_STEP);
+        let changed = apply_hud_scale(cfg, spec, screen, rz.base_size, target, Some(rz.anchor));
+        editor.scale_badge_until_ms = now_ms.saturating_add(SCALE_BADGE_MS);
+        return if changed {
+            EditorAction::DirtyConfig
+        } else {
+            EditorAction::None
+        };
     }
     let Some(drag) = editor.dragging else {
         return EditorAction::None;
@@ -905,6 +1007,138 @@ pub fn editor_mouse_drag(
 
 pub fn editor_mouse_up(editor: &mut HudEditorState) {
     editor.dragging = None;
+    editor.resizing = None;
+}
+
+fn editor_target_hud(
+    screen: [f32; 2],
+    mouse: [f32; 2],
+    cfg: &FeetConfig,
+    editor: &HudEditorState,
+    text_widths: &[f32],
+    prefer_hovered: bool,
+) -> Option<(&'static HudSpec, [f32; 4], [f32; 2])> {
+    let mut boxes: Vec<(&'static HudSpec, [f32; 4], [f32; 2])> = Vec::with_capacity(ALL_HUDS.len());
+    for (idx, spec) in ALL_HUDS.iter().enumerate() {
+        let tw = text_widths.get(idx).copied().unwrap_or(60.0);
+        let (_, rect, _) = hud_box_on_screen(spec, cfg, screen, tw);
+        let base = lines_base_size(tw, spec.preview_text.lines().count().max(1));
+        boxes.push((spec, rect, base));
+    }
+    let hit_items: Vec<(&'static str, [f32; 4])> =
+        boxes.iter().map(|(spec, rect, _)| (spec.id, *rect)).collect();
+    if prefer_hovered
+        && let Some(id) = hit_test_hud(mouse, &hit_items)
+    {
+        return boxes.into_iter().find(|(s, _, _)| s.id == id);
+    }
+    if let Some(sel_id) = editor.selected
+        && let Some(found) = boxes.iter().copied().find(|(s, _, _)| s.id == sel_id)
+    {
+        return Some(found);
+    }
+    if !prefer_hovered
+        && let Some(id) = hit_test_hud(mouse, &hit_items)
+    {
+        return boxes.into_iter().find(|(s, _, _)| s.id == id);
+    }
+    None
+}
+
+pub fn editor_mouse_scroll(
+    screen: [f32; 2],
+    mouse: [f32; 2],
+    scroll_y: f64,
+    cfg: &mut FeetConfig,
+    editor: &mut HudEditorState,
+    text_widths: &[f32],
+    now_ms: u64,
+) -> EditorAction {
+    if !scroll_y.is_finite() || scroll_y.abs() < 1e-6 {
+        return EditorAction::None;
+    }
+    let Some((spec, _, base_size)) =
+        editor_target_hud(screen, mouse, cfg, editor, text_widths, true)
+    else {
+        return EditorAction::None;
+    };
+    let cur = cfg.hud_pos(spec.id, spec.default_pos).scale;
+    let next = quantize_scale(cur + scroll_y.signum() as f32 * SCROLL_SCALE_STEP, DRAG_SCALE_STEP);
+    editor.selected = Some(spec.id);
+    editor.scale_badge_until_ms = now_ms.saturating_add(SCALE_BADGE_MS);
+    if apply_hud_scale(cfg, spec, screen, base_size, next, None) {
+        EditorAction::DirtyConfig
+    } else {
+        EditorAction::None
+    }
+}
+
+pub fn editor_key_down(
+    key: &str,
+    screen: [f32; 2],
+    mouse: [f32; 2],
+    cfg: &mut FeetConfig,
+    editor: &mut HudEditorState,
+    text_widths: &[f32],
+    now_ms: u64,
+) -> Option<EditorAction> {
+    if key == "key.keyboard.escape" {
+        return None;
+    }
+    let (spec, rect, base_size) =
+        editor_target_hud(screen, mouse, cfg, editor, text_widths, false)?;
+    match key {
+        "key.keyboard.equal" | "key.keyboard.kp.add" => {
+            let cur = cfg.hud_pos(spec.id, spec.default_pos).scale;
+            let next = quantize_scale(cur + KEY_SCALE_STEP, DRAG_SCALE_STEP);
+            editor.selected = Some(spec.id);
+            editor.scale_badge_until_ms = now_ms.saturating_add(SCALE_BADGE_MS);
+            Some(if apply_hud_scale(cfg, spec, screen, base_size, next, None) {
+                EditorAction::DirtyConfig
+            } else {
+                EditorAction::None
+            })
+        }
+        "key.keyboard.minus" | "key.keyboard.kp.subtract" => {
+            let cur = cfg.hud_pos(spec.id, spec.default_pos).scale;
+            let next = quantize_scale(cur - KEY_SCALE_STEP, DRAG_SCALE_STEP);
+            editor.selected = Some(spec.id);
+            editor.scale_badge_until_ms = now_ms.saturating_add(SCALE_BADGE_MS);
+            Some(if apply_hud_scale(cfg, spec, screen, base_size, next, None) {
+                EditorAction::DirtyConfig
+            } else {
+                EditorAction::None
+            })
+        }
+        "key.keyboard.0" | "key.keyboard.kp.0" => {
+            editor.selected = Some(spec.id);
+            editor.scale_badge_until_ms = now_ms.saturating_add(SCALE_BADGE_MS);
+            Some(
+                if apply_hud_scale(cfg, spec, screen, base_size, spec.default_pos.scale, None) {
+                    EditorAction::DirtyConfig
+                } else {
+                    EditorAction::None
+                },
+            )
+        }
+        "key.keyboard.left" | "key.keyboard.right" | "key.keyboard.up" | "key.keyboard.down" => {
+            let (dx, dy) = match key {
+                "key.keyboard.left" => (-NUDGE_STEP, 0.0),
+                "key.keyboard.right" => (NUDGE_STEP, 0.0),
+                "key.keyboard.up" => (0.0, -NUDGE_STEP),
+                _ => (0.0, NUDGE_STEP),
+            };
+            let (rx, ry) =
+                drag_to_proportional([rect[0] + dx, rect[1] + dy], [0.0, 0.0], screen, [rect[2], rect[3]]);
+            let mut pos = cfg.hud_pos(spec.id, spec.default_pos);
+            pos.rx = rx;
+            pos.ry = ry;
+            cfg.set_hud_pos(spec.id, pos);
+            editor.selected = Some(spec.id);
+            Some(EditorAction::DirtyConfig)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -956,5 +1190,70 @@ mod tests {
         assert_eq!(hit_test_hud([25.0, 25.0], &items), Some("top"));
         assert_eq!(hit_test_hud([12.0, 12.0], &items), Some("bottom"));
         assert_eq!(hit_test_hud([5.0, 5.0], &items), None);
+    }
+
+    #[test]
+    fn banner_removed_and_editor_supports_scroll_handle_and_key_resizing() {
+        assert!(!ALL_HUDS.iter().any(|h| h.id == "feet_banner"));
+
+        let screen = [800.0, 450.0];
+        let mut cfg = FeetConfig::default();
+        let mut editor = HudEditorState::default();
+        let widths = vec![80.0; ALL_HUDS.len()];
+        let (_, rect, _) = hud_box_on_screen(&CPS_HUD, &cfg, screen, 80.0);
+        let center = [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5];
+
+        assert_eq!(
+            editor_mouse_scroll(screen, center, 1.0, &mut cfg, &mut editor, &widths, 1_000),
+            EditorAction::DirtyConfig
+        );
+        assert_eq!(editor.selected, Some(CPS_HUD.id));
+        assert!((cfg.hud_pos(CPS_HUD.id, CPS_HUD.default_pos).scale - 1.1).abs() < 1e-4);
+
+        let (_, sel_rect, _) = hud_box_on_screen(&CPS_HUD, &cfg, screen, 80.0);
+        let handle = scale_handle_rect(sel_rect);
+        let handle_pt = [handle[0] + 2.0, handle[1] + 2.0];
+        assert_eq!(
+            editor_mouse_down(screen, handle_pt, 0, &cfg, &mut editor, &widths, 1_100),
+            EditorAction::None
+        );
+        assert!(editor.resizing.is_some());
+        let orig_anchor = [sel_rect[0], sel_rect[1]];
+        assert_eq!(
+            editor_mouse_drag(
+                screen,
+                [handle_pt[0] + sel_rect[2] * 0.5, handle_pt[1] + sel_rect[3] * 0.5],
+                0,
+                &mut cfg,
+                &mut editor,
+                1_200,
+            ),
+            EditorAction::DirtyConfig
+        );
+        let (_, resized_rect, _) = hud_box_on_screen(&CPS_HUD, &cfg, screen, 80.0);
+        assert!(cfg.hud_pos(CPS_HUD.id, CPS_HUD.default_pos).scale > 1.3);
+        assert!((resized_rect[0] - orig_anchor[0]).abs() < 1.5);
+        assert!((resized_rect[1] - orig_anchor[1]).abs() < 1.5);
+        editor_mouse_up(&mut editor);
+        assert!(editor.resizing.is_none());
+
+        assert_eq!(
+            editor_key_down("key.keyboard.escape", screen, center, &mut cfg, &mut editor, &widths, 1_300),
+            None
+        );
+        assert_eq!(
+            editor_key_down("key.keyboard.0", screen, center, &mut cfg, &mut editor, &widths, 1_300),
+            Some(EditorAction::DirtyConfig)
+        );
+        assert!((cfg.hud_pos(CPS_HUD.id, CPS_HUD.default_pos).scale - CPS_HUD.default_pos.scale).abs() < 1e-4);
+
+        for _ in 0..30 {
+            editor_key_down("key.keyboard.equal", screen, center, &mut cfg, &mut editor, &widths, 1_400);
+        }
+        assert!((cfg.hud_pos(CPS_HUD.id, CPS_HUD.default_pos).scale - MAX_HUD_SCALE).abs() < 1e-4);
+        for _ in 0..40 {
+            editor_key_down("key.keyboard.minus", screen, center, &mut cfg, &mut editor, &widths, 1_500);
+        }
+        assert!((cfg.hud_pos(CPS_HUD.id, CPS_HUD.default_pos).scale - MIN_HUD_SCALE).abs() < 1e-4);
     }
 }

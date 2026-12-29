@@ -1,13 +1,16 @@
 use crate::features::kuudra::state::{KuudraPhase, KuudraTier};
-use crate::features::kuudra::waypoints_data::{KuudraWaypoints, PearlArcKind};
+use crate::features::kuudra::waypoints_data::{KuudraWaypoints, PearlArcKind, pile_target_for_id};
 use std::collections::HashSet;
 
 const PEARL_SPEED: f64 = 1.5;
-const PEARL_DRAG: f64 = 0.99;
-const PEARL_GRAVITY: f64 = 0.03;
-const ONE_MINUS_DRAG: f64 = 1.0 - PEARL_DRAG;
-const INV_ONE_MINUS_DRAG: f64 = 1.0 / ONE_MINUS_DRAG;
-const LAUNCH_Y_OFFSET: f64 = 1.5;
+const PEARL_DRAG: f64 = 0.990_000_009_536_743_2;
+const PEARL_GRAVITY: f64 = 0.029_999_999_329_447_746;
+const MAX_SIM_TICKS: usize = 240;
+const STAND_LAUNCH_Y_OFFSET: f64 = 1.52;
+const SNEAK_LAUNCH_Y_OFFSET: f64 = 1.17;
+const CENTER_PLATFORM_X: f64 = -102.0;
+const CENTER_PLATFORM_Z: f64 = -106.0;
+const CENTER_PLATFORM_RADIUS: f64 = 14.0;
 const MARKER_PROJECTION_DIST: f64 = 13.0;
 const MIN_TPS: f32 = 5.0;
 const MAX_TPS: f32 = 20.0;
@@ -30,6 +33,7 @@ pub struct PearlMarker {
     pub render_pos: [f64; 3],
     pub target: [f64; 3],
     pub arc: PearlArcKind,
+    pub pile_id: Option<u8>,
     pub timer_text: Option<String>,
     pub ready: bool,
     pub flight_ticks: f32,
@@ -44,6 +48,7 @@ pub struct PearlsState {
     last_progress_ms: u64,
     last_progress_pct: u32,
     ready_keys: HashSet<String>,
+    alerted_ready_keys: HashSet<String>,
     pub active_area_name: Option<String>,
 }
 
@@ -57,6 +62,7 @@ impl Default for PearlsState {
             last_progress_ms: 0,
             last_progress_pct: 0,
             ready_keys: HashSet::new(),
+            alerted_ready_keys: HashSet::new(),
             active_area_name: None,
         }
     }
@@ -69,67 +75,52 @@ fn clamp_tps(tps: f32) -> f32 {
     tps.clamp(MIN_TPS, MAX_TPS)
 }
 
-fn horiz_ticks_continuous(r: f64, vh: f64) -> Option<f64> {
-    if vh <= 1e-9 {
+fn dist_xz_sq(ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
+    let dx = ax - bx;
+    let dz = az - bz;
+    dx * dx + dz * dz
+}
+
+fn solve_nearest_display_arc(origin: [f64; 3], target: [f64; 3], high_arc: bool) -> Option<PearlSolution> {
+    let dx = target[0] - origin[0];
+    let dy = target[1] - origin[1];
+    let dz = target[2] - origin[2];
+    let r = (dx * dx + dz * dz).sqrt();
+    if !r.is_finite() || r <= 1e-6 || !dy.is_finite() {
         return None;
     }
-    let x = r * ONE_MINUS_DRAG / vh;
-    if x <= 0.0 || x >= 1.0 {
-        return None;
-    }
-    Some((1.0 - x).ln() / PEARL_DRAG.ln())
-}
+    let ux = dx / r;
+    let uz = dz / r;
 
-fn vert_disp_continuous(theta: f64, n: f64) -> f64 {
-    let dn = PEARL_DRAG.powf(n);
-    let sum_d = (1.0 - dn) * INV_ONE_MINUS_DRAG;
-    PEARL_SPEED * theta.sin() * sum_d - PEARL_GRAVITY * (n - sum_d) * INV_ONE_MINUS_DRAG
-}
+    let mut sum_drag = 0.0_f64;
+    let mut drag_power = 1.0_f64;
+    let mut gravity_sum = 0.0_f64;
+    let mut gravity_speed = 0.0_f64;
+    let mut closest: Option<PearlSolution> = None;
+    let mut closest_err = f64::INFINITY;
 
-fn vert_err(theta: f64, r: f64, dy: f64) -> Option<f64> {
-    let n = horiz_ticks_continuous(r, PEARL_SPEED * theta.cos())?;
-    if !n.is_finite() || n <= 0.0 {
-        return None;
-    }
-    Some(vert_disp_continuous(theta, n) - dy)
-}
+    for tick in 1..=MAX_SIM_TICKS {
+        sum_drag += drag_power;
+        gravity_sum += gravity_speed;
+        drag_power *= PEARL_DRAG;
+        gravity_speed = gravity_speed * PEARL_DRAG + PEARL_GRAVITY;
 
-fn refine_bracket(mut lo: f64, mut hi: f64, r: f64, dy: f64) -> f64 {
-    let mut f_lo = vert_err(lo, r, dy).unwrap_or(0.0);
-    for _ in 0..20 {
-        let mid = (lo + hi) * 0.5;
-        let Some(fm) = vert_err(mid, r, dy) else {
-            break;
-        };
-        if (hi - lo).abs() < 1e-6 {
-            return mid;
+        let vh = r / sum_drag;
+        let vy = (dy + gravity_sum) / sum_drag;
+        if if high_arc { vy <= vh } else { vy > vh } {
+            continue;
         }
-        if f_lo * fm <= 0.0 {
-            hi = mid;
-        } else {
-            lo = mid;
-            f_lo = fm;
+        let req_speed = (vh * vh + vy * vy).sqrt();
+        let err = (req_speed - PEARL_SPEED).abs();
+        if err < closest_err && req_speed > 1e-9 {
+            closest_err = err;
+            closest = Some(PearlSolution {
+                aim_dir: [ux * vh / req_speed, vy / req_speed, uz * vh / req_speed],
+                flight_ticks: tick as f32,
+            });
         }
     }
-    (lo + hi) * 0.5
-}
-
-fn refine_local(mut theta: f64, r: f64, dy: f64, lo: f64, hi: f64) -> f64 {
-    let mut step = 0.6_f64.to_radians();
-    for _ in 0..6 {
-        let tl = (theta - step).clamp(lo, hi);
-        let tr = (theta + step).clamp(lo, hi);
-        let ec = vert_err(theta, r, dy).map(f64::abs).unwrap_or(f64::INFINITY);
-        let el = vert_err(tl, r, dy).map(f64::abs).unwrap_or(f64::INFINITY);
-        let er = vert_err(tr, r, dy).map(f64::abs).unwrap_or(f64::INFINITY);
-        if el < ec {
-            theta = tl;
-        } else if er < ec {
-            theta = tr;
-        }
-        step *= 0.5;
-    }
-    theta
+    closest
 }
 
 pub fn solve_pearl_trajectory(
@@ -140,74 +131,64 @@ pub fn solve_pearl_trajectory(
     let dx = target[0] - origin[0];
     let dy = target[1] - origin[1];
     let dz = target[2] - origin[2];
-    let r = (dx * dx + dz * dz).sqrt();
-    if !r.is_finite() || r < 0.5 {
+    let r_sq = dx * dx + dz * dz;
+    if !r_sq.is_finite() || r_sq <= 1e-12 || !dy.is_finite() {
         return None;
     }
+    let r = r_sq.sqrt();
     let ux = dx / r;
     let uz = dz / r;
 
-    let min_theta = 0.5_f64.to_radians();
-    let max_cap = 89.5_f64.to_radians();
-    let eps = 0.05_f64.to_radians();
+    let mut sum_drag = 0.0_f64;
+    let mut drag_power = 1.0_f64;
+    let mut gravity_sum = 0.0_f64;
+    let mut gravity_speed = 0.0_f64;
+    let speed_sq = PEARL_SPEED * PEARL_SPEED;
 
-    let c = r * ONE_MINUS_DRAG / PEARL_SPEED;
-    let theta = if c >= 1.0 {
-        min_theta
-    } else {
-        let theta_cap = c.max(0.0).acos();
-        let hi = max_cap.min(theta_cap - eps);
-        if hi <= min_theta {
-            min_theta
-        } else {
-            let steps = 120usize;
-            let step = (hi - min_theta) / steps as f64;
-            let mut found = None;
-            let mut best_theta = min_theta;
-            let mut best_abs = f64::INFINITY;
-            let mut prev_t = if high_arc { hi } else { min_theta };
-            let mut prev_f = vert_err(prev_t, r, dy);
-            if let Some(pf) = prev_f {
-                best_abs = pf.abs();
-                best_theta = prev_t;
+    for n in 0..MAX_SIM_TICKS {
+        let vertical = dy + gravity_sum;
+        let a = gravity_speed * gravity_speed - speed_sq * drag_power * drag_power;
+        let b = 2.0 * (vertical * gravity_speed - speed_sq * sum_drag * drag_power);
+        let c = r_sq + vertical * vertical - speed_sq * sum_drag * sum_drag;
+        let disc = b * b - 4.0 * a * c;
+        if disc >= 0.0 {
+            let q = -0.5 * (b + disc.sqrt().copysign(b));
+            let mut first = if a.abs() < 1e-12 { -c / b } else { q / a };
+            let mut second = if a.abs() < 1e-12 || q == 0.0 {
+                f64::NAN
+            } else {
+                c / q
+            };
+            if second < first {
+                std::mem::swap(&mut first, &mut second);
             }
-            for i in 1..=steps {
-                let t = if high_arc {
-                    hi - i as f64 * step
-                } else {
-                    min_theta + i as f64 * step
-                };
-                let cur_f = vert_err(t, r, dy);
-                if let (Some(pf), Some(cf)) = (prev_f, cur_f)
-                    && pf * cf <= 0.0
-                {
-                    let (b_lo, b_hi) = if high_arc { (t, prev_t) } else { (prev_t, t) };
-                    found = Some(refine_bracket(b_lo, b_hi, r, dy));
-                    break;
+            for root in [first, second] {
+                if !root.is_finite() || !(-1e-9..=1.0 + 1e-9).contains(&root) {
+                    continue;
                 }
-                if let Some(cf) = cur_f
-                    && cf.abs() < best_abs
-                {
-                    best_abs = cf.abs();
-                    best_theta = t;
+                let frac = root.clamp(0.0, 1.0);
+                let factor = sum_drag + frac * drag_power;
+                if factor <= 0.0 {
+                    continue;
                 }
-                prev_t = t;
-                prev_f = cur_f;
+                let vxz = r / factor;
+                let vy = (vertical + frac * gravity_speed) / factor;
+                if (vy > vxz) != high_arc {
+                    continue;
+                }
+                return Some(PearlSolution {
+                    aim_dir: [ux * vxz / PEARL_SPEED, vy / PEARL_SPEED, uz * vxz / PEARL_SPEED],
+                    flight_ticks: (n as f64 + frac) as f32,
+                });
             }
-            refine_local(found.unwrap_or(best_theta), r, dy, min_theta, hi)
         }
-    };
+        sum_drag += drag_power;
+        gravity_sum += gravity_speed;
+        drag_power *= PEARL_DRAG;
+        gravity_speed = gravity_speed * PEARL_DRAG + PEARL_GRAVITY;
+    }
 
-    let cos_t = theta.cos();
-    let sin_t = theta.sin();
-    let aim_dir = [cos_t * ux, sin_t, cos_t * uz];
-    let flight_ticks = horiz_ticks_continuous(r, PEARL_SPEED * cos_t)
-        .filter(|n| n.is_finite() && *n > 0.0)
-        .unwrap_or(1.0) as f32;
-    Some(PearlSolution {
-        aim_dir,
-        flight_ticks,
-    })
+    solve_nearest_display_arc(origin, target, high_arc)
 }
 
 pub fn supply_window_ticks(tier: Option<KuudraTier>) -> f32 {
@@ -244,6 +225,7 @@ impl PearlsState {
         self.last_progress_ms = 0;
         self.last_progress_pct = 0;
         self.ready_keys.clear();
+        self.alerted_ready_keys.clear();
     }
 
     pub fn update_tps(&mut self, tps: f32) {
@@ -288,31 +270,73 @@ impl PearlsState {
         &mut self,
         player_feet: [f64; 3],
         eye_pos: [f64; 3],
+        sneaking: bool,
         ping_ms: u64,
         tier: Option<KuudraTier>,
         missing_pre_id: Option<u8>,
+        completed_pile_ids: &HashSet<u8>,
         waypoints: &KuudraWaypoints,
         now_ms: u64,
-    ) -> (Vec<PearlMarker>, Vec<[i32; 3]>) {
+    ) -> (Vec<PearlMarker>, Vec<[i32; 3]>, bool) {
         let picking = self.is_picking(now_ms);
         if !picking && self.pickup_start_ms.is_some() {
             self.clear_pickup();
         }
-        let Some(area) = waypoints
+        let exact_area = waypoints
             .pearl_areas
             .iter()
-            .find(|a| a.contains_xz(player_feet[0], player_feet[2]))
-        else {
+            .find(|a| a.contains_xz(player_feet[0], player_feet[2]));
+        let dist_center_sq = dist_xz_sq(
+            player_feet[0],
+            player_feet[2],
+            CENTER_PLATFORM_X,
+            CENTER_PLATFORM_Z,
+        );
+        let area = exact_area.or_else(|| {
+            if picking || dist_center_sq > CENTER_PLATFORM_RADIUS * CENTER_PLATFORM_RADIUS {
+                waypoints.pearl_areas.iter().min_by(|a, b| {
+                    let da = a
+                        .stand_blocks
+                        .iter()
+                        .map(|s| {
+                            dist_xz_sq(
+                                player_feet[0],
+                                player_feet[2],
+                                f64::from(s[0]) + 0.5,
+                                f64::from(s[2]) + 0.5,
+                            )
+                        })
+                        .fold(f64::INFINITY, f64::min);
+                    let db = b
+                        .stand_blocks
+                        .iter()
+                        .map(|s| {
+                            dist_xz_sq(
+                                player_feet[0],
+                                player_feet[2],
+                                f64::from(s[0]) + 0.5,
+                                f64::from(s[2]) + 0.5,
+                            )
+                        })
+                        .fold(f64::INFINITY, f64::min);
+                    da.total_cmp(&db)
+                })
+            } else {
+                None
+            }
+        });
+        let Some(area) = area else {
             self.active_area_name = None;
-            return (Vec::new(), Vec::new());
+            return (Vec::new(), Vec::new(), false);
         };
         self.active_area_name = Some(area.name.clone());
 
-        let launch_origin = [
-            player_feet[0],
-            player_feet[1] + LAUNCH_Y_OFFSET,
-            player_feet[2],
-        ];
+        let launch_y = if sneaking {
+            SNEAK_LAUNCH_Y_OFFSET
+        } else {
+            STAND_LAUNCH_Y_OFFSET
+        };
+        let launch_origin = [player_feet[0], player_feet[1] + launch_y, player_feet[2]];
         let ping_ticks = (ping_ms.min(2_000) as f32) / 50.0;
         let window_ticks = supply_window_ticks(tier);
         let elapsed_ticks = self
@@ -320,13 +344,71 @@ impl PearlsState {
             .map(|start| now_ms.saturating_sub(start) as f32 / 50.0)
             .unwrap_or(0.0);
 
-        let mut markers = Vec::new();
+        struct PearlCandidate {
+            label: String,
+            target: [f64; 3],
+            arc: PearlArcKind,
+            landing_offset_ticks: f32,
+            pile_id: Option<u8>,
+        }
+
+        let mut candidates: Vec<PearlCandidate> = Vec::new();
+        let mut has_placing_spot = false;
         for wp in &area.waypoints {
-            if !wp.should_show(missing_pre_id) {
+            if !wp.should_show(missing_pre_id, completed_pile_ids) {
                 continue;
             }
-            let high_arc = !matches!(wp.arc, PearlArcKind::Flat);
-            let Some(sol) = solve_pearl_trajectory(launch_origin, wp.target, high_arc) else {
+            if wp.pile_id.is_some() {
+                has_placing_spot = true;
+            }
+            candidates.push(PearlCandidate {
+                label: wp.label.clone(),
+                target: wp.target,
+                arc: wp.arc,
+                landing_offset_ticks: wp.landing_offset_ticks,
+                pile_id: wp.pile_id,
+            });
+        }
+
+        if !has_placing_spot {
+            if let Some(mid) = missing_pre_id
+                && !completed_pile_ids.contains(&mid)
+                && let Some((name, target)) = pile_target_for_id(&waypoints.drop_off_piles, mid)
+            {
+                candidates.push(PearlCandidate {
+                    label: format!("→ {name}"),
+                    target,
+                    arc: PearlArcKind::Flat,
+                    landing_offset_ticks: 0.0,
+                    pile_id: Some(mid),
+                });
+            } else {
+                for pile in &waypoints.drop_off_piles {
+                    if !completed_pile_ids.contains(&pile.no_pre_id) {
+                        candidates.push(PearlCandidate {
+                            label: format!("→ {}", pile.name),
+                            target: [pile.pos[0].trunc(), 79.0, pile.pos[2].trunc()],
+                            arc: PearlArcKind::Flat,
+                            landing_offset_ticks: 0.0,
+                            pile_id: Some(pile.no_pre_id),
+                        });
+                    }
+                }
+            }
+        }
+
+        let mut markers = Vec::new();
+        let mut play_ready_sound = false;
+        for PearlCandidate {
+            label,
+            target,
+            arc,
+            landing_offset_ticks,
+            pile_id,
+        } in candidates
+        {
+            let high_arc = !matches!(arc, PearlArcKind::Flat);
+            let Some(sol) = solve_pearl_trajectory(launch_origin, target, high_arc) else {
                 continue;
             };
             let render_pos = [
@@ -334,17 +416,20 @@ impl PearlsState {
                 eye_pos[1] + sol.aim_dir[1] * MARKER_PROJECTION_DIST,
                 eye_pos[2] + sol.aim_dir[2] * MARKER_PROJECTION_DIST,
             ];
-            let key = format!("{}:{}", area.name, wp.label);
+            let key = format!("{}:{label}", area.name);
             let (ready, timer_text) = if picking {
-                let landing_tick = if wp.arc == PearlArcKind::DoubleHigh {
-                    window_ticks + wp.landing_offset_ticks
+                let landing_tick = if arc == PearlArcKind::DoubleHigh {
+                    window_ticks + landing_offset_ticks
                 } else {
-                    window_ticks - wp.landing_offset_ticks
+                    window_ticks - landing_offset_ticks
                 };
                 let throw_tick = landing_tick - sol.flight_ticks - ping_ticks;
                 let rem_ticks = throw_tick - elapsed_ticks;
                 if rem_ticks <= 0.0 || self.ready_keys.contains(&key) {
                     self.ready_keys.insert(key.clone());
+                    if self.alerted_ready_keys.insert(key.clone()) {
+                        play_ready_sound = true;
+                    }
                     (true, Some("READY".to_owned()))
                 } else {
                     let secs = (rem_ticks * 50.0 / 1000.0).max(0.01);
@@ -355,16 +440,17 @@ impl PearlsState {
             };
             markers.push(PearlMarker {
                 key,
-                label: wp.label.clone(),
+                label,
                 render_pos,
-                target: wp.target,
-                arc: wp.arc,
+                target,
+                arc,
+                pile_id,
                 timer_text,
                 ready,
                 flight_ticks: sol.flight_ticks,
             });
         }
-        (markers, area.stand_blocks.clone())
+        (markers, area.stand_blocks.clone(), play_ready_sound)
     }
 
     pub fn etherwarp_targets<'a>(
@@ -382,11 +468,15 @@ impl PearlsState {
     pub fn hud_lines(&self, markers: &[PearlMarker], now_ms: u64) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(area) = &self.active_area_name {
-            let title = if let Some(first) = markers.first() {
+            let primary = markers
+                .iter()
+                .find(|m| m.pile_id.is_some())
+                .or_else(|| markers.first());
+            let title = if let Some(first) = primary {
                 if let Some(t) = &first.timer_text {
-                    format!("Pearl [{area}]: {t}")
+                    format!("Pearl [{area}] {}: {t}", first.label)
                 } else {
-                    format!("Pearl [{area}]: {} wp", markers.len())
+                    format!("Pearl [{area}] {}: {} wp", first.label, markers.len())
                 }
             } else {
                 format!("Pearl [{area}]")
@@ -459,27 +549,113 @@ mod tests {
         let mut st = PearlsState::default();
         let feet = [-68.0, 77.0, -123.0];
         let eye = [-68.0, 78.62, -123.0];
+        let empty = HashSet::new();
 
-        let (idle_markers, stands) =
-            st.active_pearl_markers(feet, eye, 80, Some(KuudraTier::Infernal), None, &wp, 1_000);
+        let (idle_markers, stands, snd0) = st.active_pearl_markers(
+            feet,
+            eye,
+            false,
+            80,
+            Some(KuudraTier::Infernal),
+            None,
+            &empty,
+            &wp,
+            1_000,
+        );
         assert_eq!(st.active_area_name.as_deref(), Some("triangle"));
         assert!(!idle_markers.is_empty());
         assert!(idle_markers.iter().all(|m| m.timer_text.is_none()));
         assert!(!stands.is_empty());
+        assert!(!snd0);
         let proj_d = dist(idle_markers[0].render_pos, eye);
         assert!((proj_d - MARKER_PROJECTION_DIST).abs() < 0.1);
 
-        st.on_pickup_progress(47, Some(KuudraTier::Infernal), 2_000);
-        let (mid_markers, _) =
-            st.active_pearl_markers(feet, eye, 80, Some(KuudraTier::Infernal), None, &wp, 2_050);
+        st.on_pickup_progress(47, Some(KuudraTier::Infernal), 12_000);
+        let (mid_markers, _, _) = st.active_pearl_markers(
+            feet,
+            eye,
+            false,
+            80,
+            Some(KuudraTier::Infernal),
+            None,
+            &empty,
+            &wp,
+            12_050,
+        );
         assert!(mid_markers.iter().any(|m| m.timer_text.is_some()));
 
-        st.on_pickup_progress(95, Some(KuudraTier::Infernal), 2_300);
-        let (ready_markers, _) =
-            st.active_pearl_markers(feet, eye, 80, Some(KuudraTier::Infernal), None, &wp, 2_350);
+        st.on_pickup_progress(95, Some(KuudraTier::Infernal), 12_300);
+        let (ready_markers, _, snd_ready) = st.active_pearl_markers(
+            feet,
+            eye,
+            false,
+            80,
+            Some(KuudraTier::Infernal),
+            None,
+            &empty,
+            &wp,
+            12_350,
+        );
         assert!(ready_markers.iter().any(|m| m.ready && m.timer_text.as_deref() == Some("READY")));
+        assert!(snd_ready);
+        let (_, _, snd_again) = st.active_pearl_markers(
+            feet,
+            eye,
+            false,
+            80,
+            Some(KuudraTier::Infernal),
+            None,
+            &empty,
+            &wp,
+            12_400,
+        );
+        assert!(!snd_again);
 
-        assert!(!st.is_picking(3_200));
+        let lines = st.hud_lines(&ready_markers, 12_400);
+        assert!(lines.iter().any(|l| l.contains("Tri - Tri") && l.contains("READY")));
+
+        assert!(!st.is_picking(13_200));
+    }
+
+    #[test]
+    fn redirects_to_remaining_unplaced_piles_when_pre_pile_completed() {
+        let wp = KuudraWaypoints::default();
+        let mut st = PearlsState::default();
+        let feet = [-68.0, 77.0, -123.0];
+        let eye = [-68.0, 78.62, -123.0];
+        let mut completed = HashSet::new();
+        completed.insert(6_u8);
+        completed.insert(7_u8);
+
+        let (markers, _, _) = st.active_pearl_markers(
+            feet,
+            eye,
+            false,
+            80,
+            Some(KuudraTier::Infernal),
+            Some(2),
+            &completed,
+            &wp,
+            1_000,
+        );
+        assert!(markers.iter().any(|m| m.pile_id == Some(2) && m.label.contains("X Cannon")));
+        assert!(!markers.iter().any(|m| m.pile_id == Some(6)));
+
+        let (all_unplaced, _, _) = st.active_pearl_markers(
+            feet,
+            eye,
+            false,
+            80,
+            Some(KuudraTier::Infernal),
+            None,
+            &completed,
+            &wp,
+            1_000,
+        );
+        assert!(all_unplaced.iter().any(|m| m.pile_id == Some(1)));
+        assert!(all_unplaced.iter().any(|m| m.pile_id == Some(4)));
+        assert!(!all_unplaced.iter().any(|m| m.pile_id == Some(6)));
+        assert!(!all_unplaced.iter().any(|m| m.pile_id == Some(7)));
     }
 
     #[test]

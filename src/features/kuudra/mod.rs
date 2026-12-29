@@ -18,7 +18,7 @@ use mod_api::{ClientHost, EquipmentSlot, ItemStack};
 const SUPPLY_CRATE_OFFSET: f64 = 3.7;
 const SUPPLY_ANGLE_OFFSET_DEG: f64 = 130.0;
 const SUPPLY_CRATE_Y: f64 = 75.0;
-const SUPPLY_GIANT_MAX_Y: f64 = 67.0;
+const SUPPLY_GIANT_MAX_Y: f64 = 70.0;
 
 pub fn supply_pos_from_giant(giant_x: f64, giant_z: f64, yaw_deg: f32) -> [f64; 3] {
     let angle = (f64::from(yaw_deg) + SUPPLY_ANGLE_OFFSET_DEG).to_radians();
@@ -52,6 +52,8 @@ pub struct KuudraWorldSnapshot {
     pub crate_zombies: Vec<CrateZombie>,
     pub supply_stands: Vec<[f64; 3]>,
     pub completed_pile_stands: Vec<[f64; 3]>,
+    pub hidden_supply_stand_ids: Vec<u32>,
+    pub useless_stand_ids: Vec<u32>,
     pub build_piles: Vec<LiveBuildPile>,
     pub tentacles: Vec<[f64; 3]>,
     pub cannons: Vec<[[f64; 3]; 2]>,
@@ -132,7 +134,7 @@ pub fn scan_kuudra_world(host: &dyn ClientHost, player_pos: [f64; 3]) -> KuudraW
                 snap.crates.push(SupplyCrate {
                     id: entity.id(),
                     pos: crate_pos,
-                    carried: true,
+                    carried: false,
                 });
             }
         } else if kind_id == "minecraft:zombie" {
@@ -151,8 +153,14 @@ pub fn scan_kuudra_world(host: &dyn ClientHost, player_pos: [f64; 3]) -> KuudraW
                     .flatten()
                     .and_then(|t| host.text_string(&t).ok())
                     .unwrap_or_default();
+                if qol::should_hide_armor_stand(true, (!raw_name.is_empty()).then_some(raw_name.as_str())) {
+                    snap.useless_stand_ids.push(entity.id());
+                }
                 if raw_name.is_empty() {
                     continue;
+                }
+                if supplies::is_default_kuudra_supply_stand_text(&raw_name) {
+                    snap.hidden_supply_stand_ids.push(entity.id());
                 }
                 let clean = clean_hypixel_text(&raw_name);
                 let upper = clean.to_ascii_uppercase();

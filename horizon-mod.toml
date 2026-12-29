@@ -11,7 +11,7 @@ ported_from = { id = "feet", version = "0.41.0", license = "BSD-3-Clause", url =
 
 [native]
 game = "26.4.1"
-horizon = "0342a42bd8279d6d5ba4b06ef6f3271b797f5667"
+horizon = "0ee5716f88bfaa425dfff7755b64244b5e99f17d"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 http = true
 
@@ -53,4 +53,61 @@ bindings = [
     { name = "owner", ty = "Option<&OwnerState>", value = "owner" },
     { name = "seed", ty = "i32", value = "seed" },
     { name = "hand", ty = "CitHand", value = "hand" },
+]
+
+[[native.mixin]]
+id = "pack_disabler_resolve_item_uncached"
+target = "horizon_client::game::item_draw::Game<'_>::resolve_item_uncached_into"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/resolve_item_uncached.rs"
+bindings = [
+    { name = "game", ty = "&Game<'_>", value = "&*self" },
+    { name = "stack", ty = "&ItemStack", value = "stack" },
+    { name = "display", ty = "DisplayContext", value = "display" },
+    { name = "owner", ty = "Option<&OwnerState>", value = "owner" },
+    { name = "seed", ty = "i32", value = "seed" },
+    { name = "hand", ty = "CitHand", value = "hand" },
+]
+
+[[native.mixin]]
+id = "pack_disabler_hotbar_steady"
+target = "horizon_client::game::hotbar_memo::Game<'_>::item_draw_is_steady"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/hotbar_steady.rs"
+
+[[native.mixin]]
+id = "dye_preview_armor_enter"
+target = "horizon_client::game::armor_stands::Game<'_>::player_armor_layers"
+kind = "HEAD"
+helper = "src/mixins/dye_armor_enter.rs"
+
+[[native.mixin]]
+id = "dye_preview_armor_no_helmet_enter"
+target = "horizon_client::game::armor_stands::Game<'_>::player_armor_layers_without_helmet"
+kind = "HEAD"
+helper = "src/mixins/dye_armor_enter.rs"
+
+[[native.mixin]]
+id = "dye_preview_worn_armor_exit"
+target = "horizon_client::game::armor_stands::Game<'_>::worn_armor_layers"
+kind = "HEAD"
+helper = "src/mixins/dye_armor_exit.rs"
+
+[[native.mixin]]
+id = "dye_preview_stand_armor_exit"
+target = "horizon_client::game::armor_stands::Game<'_>::armor_stand_armor"
+kind = "HEAD"
+helper = "src/mixins/dye_armor_exit.rs"
+
+[[native.mixin]]
+id = "dye_preview_layer_color"
+target = "horizon_client::game::armor_stands::layer_color"
+kind = "HEAD"
+cancellable = true
+helper = "src/mixins/dye_layer_color.rs"
+bindings = [
+    { name = "undyed", ty = "Option<u32>", value = "undyed" },
+    { name = "stack", ty = "Option<&ItemStack>", value = "stack" },
 ]

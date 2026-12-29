@@ -3,6 +3,59 @@ use crate::core::location::Island;
 pub const WATER_TINT_ARGB: u32 = 0xFF3F_76E4;
 pub const FLUID_SURFACE_HEIGHT: f32 = 0.888;
 
+pub const LAVA_COLOR_OPTIONS: &[&str] = &[
+    "Water Blue",
+    "Cyan",
+    "Violet",
+    "Emerald",
+    "Crimson",
+    "White",
+    "Lava Orange",
+];
+
+pub const WATER_COLOR_OPTIONS: &[&str] = &[
+    "Vanilla",
+    "Crystal Cyan",
+    "Deep Blue",
+    "Emerald",
+    "Violet",
+    "Clear White",
+];
+
+pub fn lava_color_argb(choice: usize, opacity: f64) -> u32 {
+    let rgb = match choice {
+        1 => 0x0022_D3EE,
+        2 => 0x008B_5CF6,
+        3 => 0x0010_B981,
+        4 => 0x00EF_4444,
+        5 => 0x00F8_FAFC,
+        6 => 0x00F9_7316,
+        _ => WATER_TINT_ARGB & 0x00FF_FFFF,
+    };
+    let clamped = if opacity.is_finite() {
+        opacity.clamp(0.1, 1.0)
+    } else {
+        1.0
+    };
+    let alpha = (clamped * 255.0).round().clamp(1.0, 255.0) as u32;
+    (alpha << 24) | rgb
+}
+
+pub fn water_color_rgb(choice: usize) -> Option<u32> {
+    match choice {
+        1 => Some(0x0022_D3EE),
+        2 => Some(0x001D_4ED8),
+        3 => Some(0x0010_B981),
+        4 => Some(0x008B_5CF6),
+        5 => Some(0x00E2_E8F0),
+        _ => None,
+    }
+}
+
+pub const fn is_translucent_argb(argb: u32) -> bool {
+    (argb >> 24) < 0xFF
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LavaReplaceConfig {
     pub enabled: bool,
@@ -13,7 +66,7 @@ pub struct LavaReplaceConfig {
 }
 
 pub fn should_replace(cfg: &LavaReplaceConfig, area: Island) -> bool {
-    if !cfg.enabled || area == Island::Unknown {
+    if !cfg.enabled {
         return false;
     }
     if cfg.everywhere || area == Island::SinglePlayer {
@@ -69,7 +122,7 @@ mod tests {
             ..off
         };
         assert!(should_replace(&all, Island::Hub));
-        assert!(!should_replace(&all, Island::Unknown));
+        assert!(should_replace(&all, Island::Unknown));
 
         let kuudra_only = LavaReplaceConfig {
             enabled: true,
@@ -80,6 +133,7 @@ mod tests {
         };
         assert!(should_replace(&kuudra_only, Island::Kuudra));
         assert!(!should_replace(&kuudra_only, Island::Dungeon));
+        assert!(!should_replace(&kuudra_only, Island::Unknown));
         assert!(should_replace(&kuudra_only, Island::SinglePlayer));
     }
 
@@ -98,5 +152,23 @@ mod tests {
             assert!((0.0..=16.0).contains(&p[2]));
         }
         assert!(water_side_quad_positions(0.0, 0.0, 0.0, [0, 1, 0]).is_none());
+    }
+
+    #[test]
+    fn color_presets_and_opacity_pack_correctly() {
+        assert_eq!(lava_color_argb(0, 1.0), WATER_TINT_ARGB);
+        assert!(!is_translucent_argb(lava_color_argb(0, 1.0)));
+        let half = lava_color_argb(1, 0.5);
+        assert_eq!(half & 0x00FF_FFFF, 0x0022_D3EE);
+        assert_eq!(half >> 24, 128);
+        assert!(is_translucent_argb(half));
+        assert_eq!(lava_color_argb(2, -5.0) >> 24, 26);
+        assert_eq!(lava_color_argb(3, f64::NAN) >> 24, 255);
+        assert_eq!(lava_color_argb(99, 1.0), WATER_TINT_ARGB);
+
+        assert_eq!(water_color_rgb(0), None);
+        assert_eq!(water_color_rgb(1), Some(0x0022_D3EE));
+        assert_eq!(water_color_rgb(5), Some(0x00E2_E8F0));
+        assert_eq!(water_color_rgb(99), None);
     }
 }

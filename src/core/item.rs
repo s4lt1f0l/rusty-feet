@@ -110,6 +110,35 @@ pub fn skyblock_custom_data_string(stack: &ItemStack, key: &str) -> Option<Strin
         .filter(|s| !s.is_empty())
 }
 
+pub fn skyblock_rune_whitelist_key(stack: &ItemStack) -> Option<String> {
+    let nbt = stack.components()?.as_nbt();
+    let Some((_, Tag::Compound(custom))) = nbt.iter().find(|(k, _)| {
+        let ks = k.to_string_lossy();
+        ks == "minecraft:custom_data" || ks == "custom_data"
+    }) else {
+        return None;
+    };
+    let Some((_, Tag::Compound(runes))) = custom
+        .iter()
+        .find(|(k, _)| k.to_string_lossy() == "runes")
+    else {
+        return None;
+    };
+    runes.iter().find_map(|(k, v)| {
+        let lvl = match v {
+            Tag::Byte(b) => i32::from(*b),
+            Tag::Short(s) => i32::from(*s),
+            Tag::Int(i) => *i,
+            Tag::Long(l) => i32::try_from(*l).ok()?,
+            _ => return None,
+        };
+        crate::features::skyblock::pack_disabler::format_rune_whitelist_key(
+            &k.to_string_lossy(),
+            lvl,
+        )
+    })
+}
+
 pub fn skyblock_enchantments(stack: &ItemStack) -> Vec<(String, i32)> {
     let Some(nbt) = stack.components().map(|c| c.as_nbt()) else {
         return Vec::new();
@@ -159,22 +188,16 @@ pub fn item_dyed_color(stack: &ItemStack) -> Option<u32> {
     }
 }
 
-pub fn etherwarp_range(stack: &ItemStack) -> Option<f64> {
-    let id = skyblock_item_id(stack)?;
-    let capable = id == "ETHERWARP_CONDUIT"
-        || (matches!(
-            id.as_str(),
-            "ASPECT_OF_THE_END"
-                | "ASPECT_OF_THE_VOID"
-                | "ASPECT_OF_THE_LEECH_1"
-                | "ASPECT_OF_THE_LEECH_2"
-                | "ASPECT_OF_THE_LEECH_3"
-        ) && skyblock_custom_data_bool(stack, "ethermerge"));
+pub fn etherwarp_item_info(stack: &ItemStack) -> Option<(f64, bool)> {
+    let is_conduit = skyblock_item_id(stack).as_deref() == Some("ETHERWARP_CONDUIT");
+    let capable = is_conduit || skyblock_custom_data_bool(stack, "ethermerge");
     if !capable {
         return None;
     }
-    let tuned = skyblock_custom_data_int(stack, "tuned_transmission").unwrap_or(0);
-    Some(57.0 + tuned.clamp(0, 4) as f64)
+    let tuned = skyblock_custom_data_int(stack, "tuned_transmission")
+        .unwrap_or(0)
+        .clamp(0, 4);
+    Some((57.0 + tuned as f64, is_conduit))
 }
 
 pub fn item_lore_plain(stack: &ItemStack, host: &dyn ClientHost) -> Vec<String> {

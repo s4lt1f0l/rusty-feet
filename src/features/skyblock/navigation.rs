@@ -359,76 +359,248 @@ pub fn island_graph_name(island: Island, sidebar_lines: &[String]) -> Option<&'s
 }
 
 pub fn parse_coords(input: &str) -> Option<[f64; 3]> {
-    let clean = strip_control_codes(input);
-    let body = if let Some((_, after)) = clean.split_once(": ") {
-        if parse_labeled_coords(&clean).is_some() {
-            clean.as_ref()
-        } else {
-            after
-        }
-    } else {
-        clean.as_ref()
-    };
-
-    if let Some(v) = parse_labeled_coords(body) {
+    let clean = clean_hypixel_text(input);
+    if let Some(v) = parse_labeled_coords(&clean) {
         return Some(v);
     }
-    let mut nums = Vec::new();
-    let mut cur = String::new();
-    for ch in body.chars() {
-        if ch.is_ascii_digit() || ch == '.' || (ch == '-' && cur.is_empty()) {
-            cur.push(ch);
-        } else if !cur.is_empty() {
-            if let Ok(n) = cur.parse::<f64>()
-                && n.is_finite()
-            {
-                nums.push(n);
+    if let Some(v) = parse_plain_coords(&clean) {
+        return Some(v);
+    }
+    let body = extract_chat_body(&clean)?;
+    if let Some(v) = parse_plain_coords(body) {
+        return Some(v);
+    }
+    parse_first_three_number_run(body)
+}
+
+fn is_coord_filler_char(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            ',' | ';' | '/' | '|' | ':' | 'x' | 'y' | 'z' | 'X' | 'Y' | 'Z' | '=' | '(' | ')' | '[' | ']'
+        )
+}
+
+fn extract_numbers_in_order(text: &str) -> Vec<(usize, usize, f64)> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let prev = if i == 0 { None } else { Some(bytes[i - 1]) };
+        let prev_blocks = prev.is_some_and(|p| p == b'.' || p.is_ascii_digit() || p == b'-');
+        let starts_num = bytes[i].is_ascii_digit()
+            || (bytes[i] == b'-' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit());
+        if !prev_blocks && starts_num {
+            let start = i;
+            if bytes[i] == b'-' {
+                i += 1;
             }
-            cur.clear();
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                i += 1;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+            }
+            if let Ok(val) = text[start..i].parse::<f64>()
+                && val.is_finite()
+            {
+                out.push((start, i, val));
+            }
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn parse_plain_coords(text: &str) -> Option<[f64; 3]> {
+    let nums = extract_numbers_in_order(text);
+    if nums.len() != 3 {
+        return None;
+    }
+    let mut cursor = 0usize;
+    for &(start, end, _) in &nums {
+        if !text[cursor..start].chars().all(is_coord_filler_char) {
+            return None;
+        }
+        cursor = end;
+    }
+    if !text[cursor..].chars().all(is_coord_filler_char) {
+        return None;
+    }
+    Some([nums[0].2, nums[1].2, nums[2].2])
+}
+
+fn is_run_separator(sep: &str) -> bool {
+    if sep.is_empty() {
+        return false;
+    }
+    let mut delims = 0usize;
+    let mut has_ws = false;
+    for c in sep.chars() {
+        if c.is_whitespace() {
+            has_ws = true;
+        } else if matches!(c, ',' | ';' | '/') {
+            delims += 1;
+        } else {
+            return false;
         }
     }
-    if !cur.is_empty()
-        && let Ok(n) = cur.parse::<f64>()
-        && n.is_finite()
+    delims <= 1 && (delims == 1 || has_ws)
+}
+
+fn parse_first_three_number_run(body: &str) -> Option<[f64; 3]> {
+    let nums = extract_numbers_in_order(body);
+    if nums.len() < 3 {
+        return None;
+    }
+    for w in nums.windows(3) {
+        let s1 = &body[w[0].1..w[1].0];
+        let s2 = &body[w[1].1..w[2].0];
+        if is_run_separator(s1) && is_run_separator(s2) {
+            let after_ok = w[2].1 >= body.len()
+                || body[w[2].1..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| !c.is_ascii_alphanumeric() && c != '.');
+            if after_ok {
+                return Some([w[0].2, w[1].2, w[2].2]);
+            }
+        }
+    }
+    None
+}
+
+fn extract_chat_body(clean: &str) -> Option<&str> {
+    let (prefix, body) = clean.split_once(": ")?;
+    let trimmed_body = body.trim();
+    if trimmed_body.is_empty() {
+        return None;
+    }
+    let mut in_bracket = 0usize;
+    let mut in_paren = 0usize;
+    let mut has_sender = false;
+    let mut tok_start: Option<usize> = None;
+    for (i, ch) in prefix.char_indices() {
+        match ch {
+            '[' => {
+                if let Some(s) = tok_start.take()
+                    && in_bracket == 0
+                    && in_paren == 0
+                    && (1..=16).contains(&(i - s))
+                {
+                    has_sender = true;
+                }
+                in_bracket += 1;
+            }
+            ']' => in_bracket = in_bracket.saturating_sub(1),
+            '(' => {
+                if let Some(s) = tok_start.take()
+                    && in_bracket == 0
+                    && in_paren == 0
+                    && (1..=16).contains(&(i - s))
+                {
+                    has_sender = true;
+                }
+                in_paren += 1;
+            }
+            ')' => in_paren = in_paren.saturating_sub(1),
+            c if in_bracket == 0 && in_paren == 0 && (c.is_ascii_alphanumeric() || c == '_') => {
+                if tok_start.is_none() {
+                    tok_start = Some(i);
+                }
+            }
+            _ => {
+                if let Some(s) = tok_start.take()
+                    && in_bracket == 0
+                    && in_paren == 0
+                    && (1..=16).contains(&(i - s))
+                {
+                    has_sender = true;
+                }
+            }
+        }
+    }
+    if let Some(s) = tok_start
+        && in_bracket == 0
+        && in_paren == 0
+        && (1..=16).contains(&(prefix.len() - s))
     {
-        nums.push(n);
+        has_sender = true;
     }
-    if nums.len() == 3 {
-        Some([nums[0], nums[1], nums[2]])
-    } else {
-        None
+    has_sender.then_some(trimmed_body)
+}
+
+fn parse_axis_after_from(s: &str, start_idx: usize, label: char) -> Option<(f64, usize, usize)> {
+    let bytes = s.as_bytes();
+    let lower = label.to_ascii_lowercase() as u8;
+    let mut i = start_idx;
+    while i < bytes.len() {
+        let prev_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if bytes[i].to_ascii_lowercase() == lower && prev_ok {
+            let mut j = i + 1;
+            let sep_start = j;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && (bytes[j] == b':' || bytes[j] == b'=') {
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+            }
+            if j > sep_start {
+                let start = j;
+                if j < bytes.len() && bytes[j] == b'-' {
+                    j += 1;
+                }
+                let mut digits = 0usize;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                    digits += 1;
+                }
+                if digits > 0 && j + 1 < bytes.len() && bytes[j] == b'.' && bytes[j + 1].is_ascii_digit() {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                }
+                if digits > 0
+                    && (j >= bytes.len() || !(bytes[j].is_ascii_digit() || bytes[j] == b'.'))
+                    && let Ok(val) = s[start..j].parse::<f64>()
+                    && val.is_finite()
+                {
+                    return Some((val, i, j));
+                }
+            }
+        }
+        i += 1;
     }
+    None
 }
 
 fn parse_labeled_coords(s: &str) -> Option<[f64; 3]> {
-    let lower = s.to_ascii_lowercase();
-    let extract = |label: char| -> Option<f64> {
-        let mut idx = 0;
-        while let Some(pos) = lower[idx..].find(label) {
-            let abs = idx + pos;
-            let prev_ok = abs == 0 || !lower.as_bytes()[abs - 1].is_ascii_alphanumeric();
-            if prev_ok {
-                let rest = lower[abs + 1..]
-                    .trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '=');
-                let mut num = String::new();
-                for ch in rest.chars() {
-                    if ch.is_ascii_digit() || ch == '.' || (ch == '-' && num.is_empty()) {
-                        num.push(ch);
-                    } else {
-                        break;
+    let mut x_search = 0usize;
+    while let Some((x, x_idx, x_end)) = parse_axis_after_from(s, x_search, 'x') {
+        let after_x = &s[x_end..];
+        if let Some((y, y_idx, y_rel_end)) = parse_axis_after_from(after_x, 0, 'y') {
+            let sep1 = &after_x[..y_idx];
+            if !sep1.is_empty() && sep1.bytes().all(|b| b.is_ascii_whitespace() || matches!(b, b',' | b';' | b'/' | b'|')) {
+                let after_y = &after_x[y_rel_end..];
+                if let Some((z, z_idx, _)) = parse_axis_after_from(after_y, 0, 'z') {
+                    let sep2 = &after_y[..z_idx];
+                    if !sep2.is_empty() && sep2.bytes().all(|b| b.is_ascii_whitespace() || matches!(b, b',' | b';' | b'/' | b'|')) {
+                        return Some([x, y, z]);
                     }
                 }
-                if let Ok(val) = num.parse::<f64>()
-                    && val.is_finite()
-                {
-                    return Some(val);
-                }
             }
-            idx = abs + 1;
         }
-        None
-    };
-    Some([extract('x')?, extract('y')?, extract('z')?])
+        x_search = x_idx + 1;
+    }
+    None
 }
 
 pub fn dist_sq(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -672,6 +844,23 @@ mod tests {
             parse_coords("[MVP+] Alice: 100 65 200"),
             Some([100.0, 65.0, 200.0])
         );
+        assert_eq!(
+            parse_coords("[18:14] [469] [MVP+] Alice: 100 65 -200 vanguard"),
+            Some([100.0, 65.0, -200.0])
+        );
+        assert_eq!(
+            parse_coords("Party > [VIP] Bob: x: -87.5, y: 78, z: -127.5 shop safe"),
+            Some([-87.5, 78.0, -127.5])
+        );
+        assert_eq!(
+            parse_coords("Party > Alice: x cannon x: -143, y: 76, z: -125"),
+            Some([-143.0, 76.0, -125.0])
+        );
+        assert_eq!(
+            parse_coords("Party > Alice: x10 x: 10, y: 64, z: -20"),
+            Some([10.0, 64.0, -20.0])
+        );
+        assert_eq!(parse_coords("box 1 y 2 z 3"), None);
         assert_eq!(parse_coords("auction house"), None);
 
         assert_eq!(island_graph_name(Island::Hub, &[]), Some("HUB"));

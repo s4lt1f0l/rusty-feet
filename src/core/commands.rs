@@ -52,6 +52,17 @@ pub enum FeetCommand {
         extra: String,
     },
     PackDisablerClear,
+    SoundList,
+    SoundMute(String),
+    SoundVolume { id: String, percent: i32 },
+    SoundReplace {
+        id: String,
+        replacement: String,
+        pitch: Option<String>,
+    },
+    SoundRemove(String),
+    SoundLogToggle,
+    SoundClear,
     NavOpen,
     NavStop,
     NavSkip,
@@ -118,6 +129,45 @@ pub fn parse_command_line(line: &str) -> Option<FeetCommand> {
         "ks" | "keyshortcuts" => parse_key_shortcuts(&args[1..]),
         "loadout" => parse_loadout(&args[1..]),
         "pd" | "packdisabler" => parse_pack_disabler(&args[1..]),
+        "sound" => parse_sound(&args[1..]),
+        _ => Some(FeetCommand::Help),
+    }
+}
+
+fn parse_sound(args: &[&str]) -> Option<FeetCommand> {
+    let Some(&sub) = args.first() else {
+        return Some(FeetCommand::SoundList);
+    };
+    match sub.to_ascii_lowercase().as_str() {
+        "list" => Some(FeetCommand::SoundList),
+        "mute" => args
+            .get(1)
+            .map(|id| FeetCommand::SoundMute((*id).to_owned()))
+            .or(Some(FeetCommand::Help)),
+        "vol" | "volume" => match (args.get(1), args.get(2)) {
+            (Some(id), Some(pct)) => match pct.parse::<i32>() {
+                Ok(percent) => Some(FeetCommand::SoundVolume {
+                    id: (*id).to_owned(),
+                    percent,
+                }),
+                Err(_) => Some(FeetCommand::Help),
+            },
+            _ => Some(FeetCommand::Help),
+        },
+        "replace" => match (args.get(1), args.get(2)) {
+            (Some(id), Some(rep)) => Some(FeetCommand::SoundReplace {
+                id: (*id).to_owned(),
+                replacement: (*rep).to_owned(),
+                pitch: args.get(3).map(|p| (*p).to_owned()),
+            }),
+            _ => Some(FeetCommand::Help),
+        },
+        "remove" | "rm" => args
+            .get(1)
+            .map(|id| FeetCommand::SoundRemove((*id).to_owned()))
+            .or(Some(FeetCommand::Help)),
+        "log" => Some(FeetCommand::SoundLogToggle),
+        "clear" => Some(FeetCommand::SoundClear),
         _ => Some(FeetCommand::Help),
     }
 }
@@ -488,6 +538,38 @@ mod tests {
         assert_eq!(
             parse_command_line("feet loadout reset"),
             Some(FeetCommand::LoadoutReset)
+        );
+        assert_eq!(parse_command_line("feet sound"), Some(FeetCommand::SoundList));
+        assert_eq!(
+            parse_command_line("feet sound mute entity.generic.explode"),
+            Some(FeetCommand::SoundMute("entity.generic.explode".into()))
+        );
+        assert_eq!(
+            parse_command_line("feet sound vol entity.enderman.teleport 50"),
+            Some(FeetCommand::SoundVolume {
+                id: "entity.enderman.teleport".into(),
+                percent: 50,
+            })
+        );
+        assert_eq!(
+            parse_command_line("feet sound replace entity.arrow.hit_player block.note_block.pling 1.5"),
+            Some(FeetCommand::SoundReplace {
+                id: "entity.arrow.hit_player".into(),
+                replacement: "block.note_block.pling".into(),
+                pitch: Some("1.5".into()),
+            })
+        );
+        assert_eq!(
+            parse_command_line("feet sound remove entity.generic.explode"),
+            Some(FeetCommand::SoundRemove("entity.generic.explode".into()))
+        );
+        assert_eq!(
+            parse_command_line("feet sound log"),
+            Some(FeetCommand::SoundLogToggle)
+        );
+        assert_eq!(
+            parse_command_line("feet sound clear"),
+            Some(FeetCommand::SoundClear)
         );
     }
 }

@@ -13,7 +13,8 @@ Runtime data sources & behavioral references used by ported features:
   Copyright (c) 2022 hannibal2) — downloaded at runtime and cached in `feet/repo/`:
   island graphs, DanceRoomInstructions, EnigmaSouls, Rift parkour courses, RiftEffigies.
 - Odin (https://github.com/odtheking/Odin, BSD 3-Clause License) — Dungeon room
-  matching data (`src/features/dungeon/rooms.json`) and waypoint format.
+  matching data (`src/features/dungeon/rooms.json`), waypoint format, and
+  Etherwarp simulation reference (`src/features/dungeon/etherwarp_aim.rs`).
 - meowdding-repo (https://github.com/meowdding/meowdding-repo, MIT License) —
   dye color list (`repo/skyocean/dyes.json`) downloaded at runtime for Dye Preview.
 - IQ (https://github.com/iqaddons/IQ, Apache License 2.0) — Kuudra 2nd supply

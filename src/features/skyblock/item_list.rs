@@ -784,6 +784,7 @@ pub struct ItemListState {
     pub query: String,
     pub parsed_query: SearchQuery,
     pub search_focused: bool,
+    pub last_search_click_ms: u64,
     pub page: usize,
     pub catalog: Vec<CatalogEntry>,
     pub catalog_loaded: bool,
@@ -936,6 +937,47 @@ impl ItemListState {
         self.last_header_rect = None;
         self.last_search_rect = None;
     }
+
+    pub fn on_search_click(
+        &mut self,
+        button: i32,
+        now_ms: u64,
+        search_inventory: bool,
+    ) -> Option<bool> {
+        if button == 0 {
+            self.search_focused = true;
+            if self.last_search_click_ms > 0
+                && now_ms.saturating_sub(self.last_search_click_ms) < 300
+            {
+                self.last_search_click_ms = 0;
+                return Some(!search_inventory);
+            }
+            self.last_search_click_ms = now_ms;
+            return None;
+        }
+        if button == 1 {
+            self.search_focused = false;
+            self.last_search_click_ms = 0;
+            if !self.query.is_empty() {
+                self.set_query(String::new());
+                return None;
+            }
+            if search_inventory {
+                return Some(false);
+            }
+        }
+        None
+    }
+
+    pub fn on_search_escape(&mut self, search_inventory: bool) -> Option<bool> {
+        self.search_focused = false;
+        self.last_search_click_ms = 0;
+        if !self.query.is_empty() {
+            self.set_query(String::new());
+            return None;
+        }
+        search_inventory.then_some(false)
+    }
 }
 
 #[cfg(test)]
@@ -949,6 +991,31 @@ mod tests {
         assert_eq!(eval_calculator("10 / 0"), None);
         assert_eq!(eval_calculator("hyperion"), None);
         assert_eq!(eval_calculator("123"), None);
+    }
+
+    #[test]
+    fn search_double_click_right_click_and_escape_exit_inventory_search() {
+        let mut st = ItemListState::default();
+        assert_eq!(st.on_search_click(0, 1000, true), None);
+        assert!(st.search_focused);
+        assert_eq!(st.on_search_click(0, 1200, true), Some(false));
+        assert_eq!(st.on_search_click(0, 1300, false), None);
+        assert_eq!(st.on_search_click(0, 1500, false), Some(true));
+
+        st.set_query("emerald".to_owned());
+        assert_eq!(st.on_search_click(1, 2000, true), None);
+        assert!(!st.search_focused);
+        assert!(st.query.is_empty());
+        assert_eq!(st.on_search_click(1, 2200, true), Some(false));
+
+        st.search_focused = true;
+        st.set_query("necron".to_owned());
+        assert_eq!(st.on_search_escape(true), None);
+        assert!(!st.search_focused);
+        assert!(st.query.is_empty());
+        st.search_focused = true;
+        assert_eq!(st.on_search_escape(true), Some(false));
+        assert!(!st.search_focused);
     }
 
     #[test]

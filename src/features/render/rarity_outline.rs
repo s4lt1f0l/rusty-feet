@@ -109,18 +109,13 @@ fn parse_rarity_line(raw: &str) -> Option<SkyBlockRarity> {
 }
 
 pub fn parse_rarity_from_lore(lore: &[String]) -> Option<SkyBlockRarity> {
-    let mut checked = 0usize;
     for line in lore.iter().rev() {
         let stripped = strip_control_codes(line);
         if stripped.trim().is_empty() {
             continue;
         }
-        checked += 1;
         if let Some(rarity) = parse_rarity_line(line) {
             return Some(rarity);
-        }
-        if checked >= 4 {
-            break;
         }
     }
     None
@@ -167,6 +162,26 @@ mod tests {
         assert_eq!(
             parse_rarity_from_lore(&dungeon_first),
             Some(SkyBlockRarity::Rare)
+        );
+
+        let ah_listing = vec![
+            "§7Damage: §c+260".to_owned(),
+            "".to_owned(),
+            "§d§l§ka§r §d§lMYTHIC DUNGEON SWORD §d§l§ka".to_owned(),
+            "§8--------------------".to_owned(),
+            "§7Seller: §b[MVP+] Player".to_owned(),
+            "§7Bids: §a5 bids".to_owned(),
+            "".to_owned(),
+            "§7Top bid: §61,200,000,000 coins".to_owned(),
+            "§7Bidder: §a[VIP] Buyer".to_owned(),
+            "".to_owned(),
+            "§7Ends in: §e12h 30m 10s".to_owned(),
+            "".to_owned(),
+            "§eClick to inspect!".to_owned(),
+        ];
+        assert_eq!(
+            parse_rarity_from_lore(&ah_listing),
+            Some(SkyBlockRarity::Mythic)
         );
     }
 

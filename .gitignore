@@ -2,3 +2,5 @@
 /.horizon/
 *.hmod
 /.vscode/
+/TODO.txt
+/.agents/skills/delete-comment/

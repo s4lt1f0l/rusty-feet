@@ -248,7 +248,11 @@ impl KuudraRunState {
         if clean.is_empty() {
             return None;
         }
-        if clean == RUN_START_MSG || clean.contains(SUPPLY_START_MSG) {
+        let trimmed = clean.trim();
+        if trimmed.contains(": ") && !trimmed.starts_with("[NPC] ") {
+            return None;
+        }
+        if clean.contains(RUN_START_MSG) || clean.contains(SUPPLY_START_MSG) {
             if self.phase == KuudraPhase::Idle || self.phase == KuudraPhase::Finished {
                 self.run_id = self.run_id.wrapping_add(1).max(1);
                 self.run_start_ms = Some(now_ms);
@@ -275,7 +279,7 @@ impl KuudraRunState {
         if clean.contains("Kuudra is now vulnerable!") || clean.contains("Kuudra has emerged") {
             return self.transition(KuudraPhase::BossP4, now_ms);
         }
-        if clean == FINAL_STAGE_MSG {
+        if clean.contains(FINAL_STAGE_MSG) {
             return self.transition(KuudraPhase::BossP5, now_ms);
         }
         if clean.contains(KUUDRA_DOWN_MSG) || clean == KUUDRA_DEFEATED_MSG {
@@ -357,6 +361,17 @@ mod tests {
         assert_eq!(
             run.on_chat("KUUDRA DOWN!", 86_000),
             Some((KuudraPhase::BossP5, KuudraPhase::Finished))
+        );
+        assert_eq!(
+            run.on_chat(
+                "Party > Bob: [NPC] Elle: Okay adventurers, I will go and fish up Kuudra!",
+                87_000
+            ),
+            None
+        );
+        assert_eq!(
+            run.on_chat("Guild > Alice: The Ballista is finally ready!", 88_000),
+            None
         );
         assert_eq!(run.phase_times_ms[5], Some(10_000));
         assert!(!run.is_active());

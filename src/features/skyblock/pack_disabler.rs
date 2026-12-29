@@ -183,6 +183,18 @@ pub fn normalize_namespaced_id(raw: &str) -> Option<String> {
     }
 }
 
+pub fn format_rune_whitelist_key(rune_name: &str, level: i32) -> Option<String> {
+    let name = rune_name.trim().to_ascii_uppercase();
+    if name.is_empty() {
+        return None;
+    }
+    if name.ends_with("_RUNE") {
+        Some(format!("{name};{level}"))
+    } else {
+        Some(format!("{name}_RUNE;{level}"))
+    }
+}
+
 pub fn is_ingame_rune(sb_id: Option<&str>, item_model: Option<&str>) -> bool {
     if let Some(id) = sb_id {
         let upper = id.trim().to_ascii_uppercase();
@@ -197,6 +209,8 @@ pub fn is_ingame_rune(sb_id: Option<&str>, item_model: Option<&str>) -> bool {
         if path.split('/').any(|seg| {
             seg == "rune"
                 || seg == "runes"
+                || seg == "cosmetic"
+                || seg == "cosmetics"
                 || seg.ends_with("_rune")
                 || seg.ends_with("_runes")
         }) {
@@ -496,10 +510,11 @@ impl PackDisablerState {
     pub fn resolve_item_rewrite(
         &self,
         strip_mode: ModelStripMode,
-        keep_runes: bool,
         sb_id: Option<&str>,
         uuid: Option<&str>,
         item_model: Option<&str>,
+        rune_key: Option<&str>,
+        model_loaded: bool,
     ) -> Option<ItemRewrite> {
         let matched_rule = uuid
             .map(str::trim)
@@ -537,13 +552,17 @@ impl PackDisablerState {
         }
 
         if item_model.is_some() {
-            if keep_runes && is_ingame_rune(sb_id, item_model) {
+            if !model_loaded {
+                return Some(ItemRewrite::StripModel);
+            }
+            if is_ingame_rune(sb_id, item_model) {
                 return None;
             }
             match strip_mode {
                 ModelStripMode::StripAll => return Some(ItemRewrite::StripModel),
                 ModelStripMode::KeepWhitelisted => {
-                    let allowed = sb_id.is_some_and(|id| self.is_whitelisted(id));
+                    let allowed = sb_id.is_some_and(|id| self.is_whitelisted(id))
+                        || rune_key.is_some_and(|rk| self.is_whitelisted(rk));
                     if !allowed {
                         return Some(ItemRewrite::StripModel);
                     }
@@ -930,10 +949,11 @@ mod tests {
         assert_eq!(
             st.resolve_item_rewrite(
                 ModelStripMode::KeepWhitelisted,
-                true,
                 Some("HYPERION"),
                 Some("1111-2222"),
-                Some("skyblock:weapons/hyperion")
+                Some("skyblock:weapons/hyperion"),
+                None,
+                true
             ),
             Some(ItemRewrite::Replace {
                 target_item: "minecraft:player_head".to_owned(),
@@ -945,10 +965,11 @@ mod tests {
         assert_eq!(
             st.resolve_item_rewrite(
                 ModelStripMode::KeepWhitelisted,
-                true,
                 Some("HYPERION"),
                 Some("other-uuid"),
-                Some("skyblock:weapons/hyperion")
+                Some("skyblock:weapons/hyperion"),
+                None,
+                true
             ),
             Some(ItemRewrite::Replace {
                 target_item: "minecraft:diamond_sword".to_owned(),
@@ -960,10 +981,11 @@ mod tests {
         assert_eq!(
             st.resolve_item_rewrite(
                 ModelStripMode::KeepWhitelisted,
-                true,
                 Some("GYROKINETIC_WAND"),
                 None,
-                Some("skyblock:wands/gyrokinetic")
+                Some("skyblock:wands/gyrokinetic"),
+                None,
+                true
             ),
             None
         );
@@ -971,10 +993,11 @@ mod tests {
         assert_eq!(
             st.resolve_item_rewrite(
                 ModelStripMode::KeepWhitelisted,
-                true,
                 Some("ASPECT_OF_THE_VOID"),
                 None,
-                Some("skyblock:weapons/aotv")
+                Some("skyblock:weapons/aotv"),
+                None,
+                true
             ),
             Some(ItemRewrite::StripModel)
         );
@@ -982,10 +1005,11 @@ mod tests {
         assert_eq!(
             st.resolve_item_rewrite(
                 ModelStripMode::KeepAll,
-                true,
                 Some("ASPECT_OF_THE_VOID"),
                 None,
-                Some("skyblock:weapons/aotv")
+                Some("skyblock:weapons/aotv"),
+                None,
+                true
             ),
             None
         );
@@ -993,53 +1017,92 @@ mod tests {
         assert_eq!(
             st.resolve_item_rewrite(
                 ModelStripMode::StripAll,
-                true,
                 Some("GYROKINETIC_WAND"),
                 None,
-                Some("skyblock:wands/gyrokinetic")
+                Some("skyblock:wands/gyrokinetic"),
+                None,
+                true
             ),
             Some(ItemRewrite::StripModel)
         );
     }
 
     #[test]
-    fn keeps_ingame_runes_untouched_when_enabled() {
-        let st = PackDisablerState::default();
+    fn keeps_ingame_runes_when_loaded_and_strips_missing_models() {
+        let mut st = PackDisablerState::default();
+        st.add_whitelist("FLOWING_FALL_RUNE;3");
         assert!(is_ingame_rune(Some("RUNE"), None));
         assert!(is_ingame_rune(Some("UNIQUE_RUNE"), None));
         assert!(is_ingame_rune(Some("ANTLERS_RUNE;3"), None));
         assert!(is_ingame_rune(None, Some("skyblock:cosmetics/antlers_rune")));
+        assert!(is_ingame_rune(
+            None,
+            Some("hypixel_skyblock:item/cosmetic/taylor/fall26/flower_petal_8_tintable")
+        ));
         assert!(!is_ingame_rune(Some("RUNE_SACK"), Some("skyblock:sacks/rune_bag")));
         assert!(!is_ingame_rune(Some("RUNEBOOK"), Some("skyblock:accessories/book")));
         assert!(!is_ingame_rune(Some("RUNIC_STAFF"), Some("skyblock:weapons/aurora_staff")));
+        assert_eq!(
+            format_rune_whitelist_key("flowing_fall", 3),
+            Some("FLOWING_FALL_RUNE;3".to_owned())
+        );
+        assert_eq!(
+            format_rune_whitelist_key("ANTLERS_RUNE", 1),
+            Some("ANTLERS_RUNE;1".to_owned())
+        );
 
         assert_eq!(
             st.resolve_item_rewrite(
                 ModelStripMode::StripAll,
-                true,
                 Some("RUNE"),
                 None,
-                Some("skyblock:items/blood_rune")
+                Some("skyblock:items/blood_rune"),
+                None,
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            st.resolve_item_rewrite(
+                ModelStripMode::StripAll,
+                None,
+                None,
+                Some("hypixel_skyblock:item/cosmetic/taylor/fall26/flower_petal_8_tintable"),
+                None,
+                true
             ),
             None
         );
         assert_eq!(
             st.resolve_item_rewrite(
                 ModelStripMode::KeepWhitelisted,
-                true,
+                Some("NECRON_BOOTS"),
                 None,
-                None,
-                Some("skyblock:cosmetics/blazing_sun_rune")
+                Some("hypixel_skyblock:item/armor/necron_boots"),
+                Some("FLOWING_FALL_RUNE;3"),
+                true
             ),
             None
         );
         assert_eq!(
             st.resolve_item_rewrite(
-                ModelStripMode::KeepWhitelisted,
-                false,
+                ModelStripMode::KeepAll,
                 Some("RUNE"),
                 None,
-                Some("skyblock:items/blood_rune")
+                Some("hypixel_skyblock:item/cosmetic/taylor/fall26/flower_petal_8_tintable"),
+                Some("FLOWING_FALL_RUNE;3"),
+                false
+            ),
+            Some(ItemRewrite::StripModel)
+        );
+        assert_eq!(
+            st.resolve_item_rewrite(
+                ModelStripMode::KeepWhitelisted,
+                Some("FLOWING_FALL_RUNE;3"),
+                None,
+                Some("hypixel_skyblock:item/cosmetic/taylor/fall26/flower_petal_8_tintable"),
+                Some("FLOWING_FALL_RUNE;3"),
+                false
             ),
             Some(ItemRewrite::StripModel)
         );

@@ -1,16 +1,18 @@
 use crate::core::text::clean_hypixel_text;
-use crate::features::kuudra::reminders::{Pile, Pre, parse_missing_pile};
-use crate::features::kuudra::state::PartyChatOutbox;
+use crate::features::kuudra::pearls::supply_window_ticks;
+use crate::features::kuudra::reminders::{Pile, Pre, parse_missing_pile, second_supply_destination};
+use crate::features::kuudra::state::{KuudraTier, PartyChatOutbox};
 use crate::features::kuudra::waypoints_data::DropOffPile;
 use std::collections::{HashMap, HashSet};
 
 const TOTAL_SUPPLIES: u32 = 6;
+pub const SUPPLY_REEL_RADIUS: f64 = 5.0;
 const GIANT_PULL_RADIUS: f64 = 12.0;
 const TENTACLE_REACH_RADIUS: f64 = 8.5;
 const TENTACLE_MEMORY_MS: u64 = 2_000;
-const PICKUP_TITLE_TIMEOUT_MS: u64 = 750;
-const PICKUP_DURATION_MS: u64 = 2_400;
+const PICKUP_TITLE_TIMEOUT_MS: u64 = 1_500;
 const ALERT_HOLD_MS: u64 = 3_000;
+const SECOND_SUPPLY_ALERT_HOLD_MS: u64 = 5_000;
 const PRE_CHECK_RADIUS: f64 = 18.0;
 const DESYNC_GRACE_MS: u64 = 250;
 const PARTIAL_SPAWN_MAX: usize = 2;
@@ -18,6 +20,8 @@ const FALLBACK_CHECK_DELAY_MS: u64 = 10_000;
 const ZOMBIE_MATCH_XZ: f64 = 3.5;
 const ZOMBIE_MATCH_Y: f64 = 4.0;
 const COMPLETED_STAND_XZ: f64 = 2.5;
+const COMPLETED_STAND_Y: f64 = 5.0;
+const MAX_STEP_INTERP: f32 = 0.058;
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -53,6 +57,9 @@ pub struct TentacleSample {
 #[allow(dead_code)]
 pub struct SuppliesConfig {
     pub beacons: bool,
+    pub pile_waypoints: bool,
+    pub hide_supply_stands: bool,
+    pub second_supply_alert: bool,
     pub priority_hud: bool,
     pub progress_hud: bool,
     pub smooth_pickup: bool,
@@ -65,13 +72,15 @@ pub struct SuppliesConfig {
     pub tentacle_warn: bool,
     pub through_walls: bool,
     pub reel_range: bool,
-    pub reel_range_radius: f64,
 }
 
 impl Default for SuppliesConfig {
     fn default() -> Self {
         Self {
             beacons: true,
+            pile_waypoints: true,
+            hide_supply_stands: true,
+            second_supply_alert: true,
             priority_hud: true,
             progress_hud: true,
             smooth_pickup: true,
@@ -84,7 +93,6 @@ impl Default for SuppliesConfig {
             tentacle_warn: true,
             through_walls: true,
             reel_range: true,
-            reel_range_radius: GIANT_PULL_RADIUS,
         }
     }
 }
@@ -113,9 +121,13 @@ pub struct SuppliesState {
     pub tentacles: Vec<TentacleSample>,
     pub pickup_start_ms: Option<u64>,
     pub pickup_pct: Option<u32>,
+    pub pickup_tier: Option<KuudraTier>,
     pub last_pickup_title_ms: u64,
     pub completed_piles: HashSet<usize>,
     pub alert: Option<(String, String, u32, u64)>,
+    pub second_supply_dest: Option<&'static str>,
+    pub second_supply_alert_key: Option<String>,
+    pub second_supply_callout: Option<(String, String, u32, u64)>,
     pub placement_total_ms: u64,
     player_pickup_start: HashMap<String, u64>,
 }
@@ -128,6 +140,12 @@ fn dist_xz(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 pub fn crate_in_reel_range(player_pos: [f64; 3], crate_pos: [f64; 3], radius: f64) -> bool {
     radius.is_finite() && radius > 0.0 && dist_xz(player_pos, crate_pos) <= radius
+}
+
+pub fn bobber_in_reel_range(bobber_pos: [f64; 3], crate_center: [f64; 3], radius: f64) -> bool {
+    crate_in_reel_range(bobber_pos, crate_center, radius)
+        && bobber_pos[1] <= crate_center[1] + 2.0
+        && bobber_pos[1] >= crate_center[1] - 5.0
 }
 
 fn dist_3d(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -165,6 +183,34 @@ pub fn pile_no_pre_id(pile: Pile) -> u8 {
         Pile::Triangle => 6,
         Pile::Shop => 7,
     }
+}
+
+pub fn pile_from_no_pre_id(id: u8) -> Option<Pile> {
+    match id {
+        1 => Some(Pile::X),
+        2 => Some(Pile::XCannon),
+        3 => Some(Pile::Square),
+        4 => Some(Pile::Slash),
+        5 => Some(Pile::Equals),
+        6 => Some(Pile::Triangle),
+        7 => Some(Pile::Shop),
+        _ => None,
+    }
+}
+
+pub fn is_default_kuudra_supply_stand_text(raw: &str) -> bool {
+    let upper = clean_hypixel_text(raw).trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return false;
+    }
+    upper == "SUPPLIES"
+        || upper.contains("CLICK TO PICK UP")
+        || upper.contains("HOOK CLOSER")
+        || upper.contains("BRING SUPPLY")
+        || upper.contains("PLACE SUPPLY")
+        || upper.contains("CLICK TO PLACE")
+        || upper.contains("DROP OFF")
+        || upper.contains("SUPPLIES RECEIVED")
 }
 
 pub fn pre_name(pre: Pre) -> &'static str {
@@ -211,6 +257,37 @@ pub fn parse_supply_progress_title(raw: &str) -> Option<u32> {
     (val <= 100).then_some(val)
 }
 
+pub fn parse_supply_progress_titles(title: Option<&str>, subtitle: Option<&str>) -> Option<u32> {
+    if let Some(t) = title
+        && let Some(pct) = parse_supply_progress_title(t)
+    {
+        return Some(pct);
+    }
+    if let Some(s) = subtitle
+        && let Some(pct) = parse_supply_progress_title(s)
+    {
+        return Some(pct);
+    }
+    if let (Some(t), Some(s)) = (title, subtitle) {
+        let ct = clean_hypixel_text(t);
+        let tt = ct.trim();
+        let is_bar = tt.starts_with('[')
+            && tt.ends_with(']')
+            && tt.len() > 2
+            && tt[1..tt.len() - 1].chars().all(|c| c == '|' || c == ' ');
+        if is_bar {
+            let cs = clean_hypixel_text(s);
+            if let Some(num_str) = cs.trim().strip_suffix('%')
+                && let Ok(val) = num_str.trim().parse::<u32>()
+                && val <= 100
+            {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
 impl SuppliesState {
     pub fn on_run_reset(&mut self) {
         self.phase_start_ms = None;
@@ -230,6 +307,9 @@ impl SuppliesState {
         self.clear_pickup();
         self.completed_piles.clear();
         self.alert = None;
+        self.second_supply_dest = None;
+        self.second_supply_alert_key = None;
+        self.second_supply_callout = None;
         self.placement_total_ms = 0;
         self.player_pickup_start.clear();
     }
@@ -242,6 +322,7 @@ impl SuppliesState {
     pub fn clear_pickup(&mut self) {
         self.pickup_start_ms = None;
         self.pickup_pct = None;
+        self.pickup_tier = None;
         self.last_pickup_title_ms = 0;
     }
 
@@ -255,12 +336,34 @@ impl SuppliesState {
         self.detected_pre
     }
 
-    pub fn on_title(&mut self, raw_title: &str, now_ms: u64) -> Option<u32> {
-        let pct = parse_supply_progress_title(raw_title)?;
-        self.pickup_pct = Some(pct);
+    pub fn on_title_progress(
+        &mut self,
+        pct: u32,
+        tier: Option<KuudraTier>,
+        now_ms: u64,
+    ) -> Option<u32> {
+        let clamped = pct.min(100);
+        if clamped >= 100 {
+            self.clear_pickup();
+            return Some(100);
+        }
+        if self.pickup_pct.is_some_and(|prev| clamped < prev)
+            || (self.last_pickup_title_ms > 0
+                && now_ms.saturating_sub(self.last_pickup_title_ms) > PICKUP_TITLE_TIMEOUT_MS)
+        {
+            self.pickup_start_ms = None;
+        }
+        self.pickup_pct = Some(clamped);
+        self.pickup_tier = tier;
         self.last_pickup_title_ms = now_ms;
         self.pickup_start_ms.get_or_insert(now_ms);
-        Some(pct)
+        Some(clamped)
+    }
+
+    #[allow(dead_code)]
+    pub fn on_title(&mut self, raw_title: &str, now_ms: u64) -> Option<u32> {
+        let pct = parse_supply_progress_title(raw_title)?;
+        self.on_title_progress(pct, self.pickup_tier, now_ms)
     }
 
     pub fn on_chat(
@@ -276,8 +379,33 @@ impl SuppliesState {
             return false;
         }
         if let Some(rest) = clean.strip_prefix("Party > ")
-            && let Some((_, body)) = rest.split_once(": ")
+            && let Some((sender_raw, body)) = rest.split_once(": ")
         {
+            let sender = sender_raw.split_whitespace().last().unwrap_or(sender_raw);
+            if let Some(after_iq) = body.strip_prefix("[IQ] ")
+                && let Some((spot, _)) = after_iq.split_once(" x: ")
+                && self.second_supply_dest.is_none()
+                && self_name.is_some_and(|me| sender.eq_ignore_ascii_case(me))
+            {
+                let dest: Option<&'static str> = match spot.trim().to_ascii_uppercase().as_str() {
+                    "SHOP" => Some("SHOP"),
+                    "X CANNON" => Some("X CANNON"),
+                    "SQUARE" => Some("SQUARE"),
+                    _ => None,
+                };
+                if let Some(d) = dest {
+                    self.second_supply_dest = Some(d);
+                    self.second_supply_alert_key = Some(format!("iq:{d}"));
+                    if cfg.second_supply_alert {
+                        self.second_supply_callout = Some((
+                            format!("GO {d}!"),
+                            "2nd Supply".to_owned(),
+                            0xFF55FF,
+                            now_ms + SECOND_SUPPLY_ALERT_HOLD_MS,
+                        ));
+                    }
+                }
+            }
             if let Some(pile) = parse_missing_pile(body) {
                 let id = pile_no_pre_id(pile);
                 if self.missing_pre_id.is_none() {
@@ -394,7 +522,9 @@ impl SuppliesState {
         }
         for stand in completed_stands {
             for (idx, pile) in drop_off_piles.iter().enumerate() {
-                if dist_xz(*stand, pile.pos) <= COMPLETED_STAND_XZ {
+                if dist_xz(*stand, pile.pos) <= COMPLETED_STAND_XZ
+                    && (stand[1] - pile.pos[1]).abs() <= COMPLETED_STAND_Y
+                {
                     self.completed_piles.insert(idx);
                 }
             }
@@ -517,18 +647,68 @@ impl SuppliesState {
             .min_by(|a, b| a.total_cmp(b))
     }
 
-    pub fn smooth_pickup_ratio(&self, now_ms: u64) -> Option<f32> {
-        if let Some(pct) = self.pickup_pct
-            && now_ms.saturating_sub(self.last_pickup_title_ms) <= PICKUP_TITLE_TIMEOUT_MS
-        {
-            return Some((pct as f32 / 100.0).clamp(0.0, 1.0));
+    pub fn remaining_drop_off_piles<'a>(
+        &self,
+        drop_off_piles: &'a [DropOffPile; 6],
+    ) -> Vec<(usize, &'a DropOffPile, bool)> {
+        drop_off_piles
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !self.completed_piles.contains(idx))
+            .map(|(idx, pile)| (idx, pile, self.missing_pre_id == Some(pile.no_pre_id)))
+            .collect()
+    }
+
+    pub fn completed_pile_ids(&self, drop_off_piles: &[DropOffPile; 6]) -> HashSet<u8> {
+        self.completed_piles
+            .iter()
+            .filter_map(|&idx| drop_off_piles.get(idx).map(|p| p.no_pre_id))
+            .collect()
+    }
+
+    pub fn evaluate_second_supply_alert(&mut self, now_ms: u64, enabled: bool) -> bool {
+        let (Some(pre), Some(missing_id)) = (self.detected_pre, self.missing_pre_id) else {
+            return false;
+        };
+        let Some(pile) = pile_from_no_pre_id(missing_id) else {
+            return false;
+        };
+        let dest = second_supply_destination(pre, pile);
+        let key = format!("{pre:?}:{missing_id}:{dest}");
+        if self.second_supply_alert_key.as_deref() == Some(key.as_str()) {
+            return false;
         }
-        let start = self.pickup_start_ms?;
-        let elapsed = now_ms.saturating_sub(start) as f32;
-        if elapsed > PICKUP_DURATION_MS as f32 + 500.0 {
+        self.second_supply_dest = Some(dest);
+        self.second_supply_alert_key = Some(key);
+        if enabled {
+            self.second_supply_callout = Some((
+                format!("GO {dest}!"),
+                format!("2nd Supply • No {}", pile_name(pile)),
+                0xFF55FF,
+                now_ms + SECOND_SUPPLY_ALERT_HOLD_MS,
+            ));
+            return true;
+        }
+        false
+    }
+
+    pub fn active_second_supply_callout(&self, now_ms: u64) -> Option<(&str, &str, u32)> {
+        let (t, s, c, exp) = self.second_supply_callout.as_ref()?;
+        (now_ms < *exp).then_some((t.as_str(), s.as_str(), *c))
+    }
+
+    pub fn smooth_pickup_ratio(&self, now_ms: u64) -> Option<(f32, u32)> {
+        let pct = self.pickup_pct?;
+        if self.last_pickup_title_ms == 0
+            || now_ms.saturating_sub(self.last_pickup_title_ms) > PICKUP_TITLE_TIMEOUT_MS
+        {
             return None;
         }
-        Some((elapsed / PICKUP_DURATION_MS as f32).clamp(0.0, 1.0))
+        let total_ms = supply_window_ticks(self.pickup_tier) * 50.0;
+        let base = (pct as f32 / 100.0).clamp(0.0, 1.0);
+        let dt = now_ms.saturating_sub(self.last_pickup_title_ms) as f32;
+        let ratio = (base + (dt / total_ms).min(MAX_STEP_INTERP)).clamp(base, 0.99);
+        Some((ratio, pct))
     }
 
     pub fn progress_lines(&self) -> Vec<String> {
@@ -565,6 +745,13 @@ mod tests {
         assert_eq!(parse_supply_progress_title("§a[||||   ] §f47%"), Some(47));
         assert_eq!(parse_supply_progress_title("[||||||||||] 100%"), Some(100));
         assert_eq!(parse_supply_progress_title("§cKUUDRA DOWN!"), None);
+        assert_eq!(parse_supply_progress_titles(Some("§8[§a||||§f    §8]"), Some("§b47%")), Some(47));
+        assert_eq!(parse_supply_progress_titles(None, Some("§a[|||  ] §f35%")), Some(35));
+        assert!(is_default_kuudra_supply_stand_text("§eCLICK TO PICK UP!"));
+        assert!(is_default_kuudra_supply_stand_text("§cBRING SUPPLY CHEST HERE"));
+        assert!(is_default_kuudra_supply_stand_text("§aSUPPLIES RECEIVED"));
+        assert!(is_default_kuudra_supply_stand_text("§eSUPPLIES"));
+        assert!(!is_default_kuudra_supply_stand_text("§e[NPC] Elle"));
 
         let mut st = SuppliesState::default();
         let mut outbox = PartyChatOutbox::default();
@@ -575,8 +762,16 @@ mod tests {
             ..SuppliesConfig::default()
         };
         st.on_phase_start(1_000);
+        assert_eq!(st.on_title_progress(47, Some(KuudraTier::Infernal), 1_200), Some(47));
+        let (r_now, pct_now) = st.smooth_pickup_ratio(1_200).expect("active ratio");
+        assert_eq!(pct_now, 47);
+        assert!((r_now - 0.47).abs() < 0.01);
+        let (r_later, _) = st.smooth_pickup_ratio(1_700).expect("bounded interp");
+        assert!(r_later <= 0.47 + MAX_STEP_INTERP + 0.001);
+        assert!(st.smooth_pickup_ratio(2_800).is_none());
+        assert_eq!(st.on_title_progress(100, Some(KuudraTier::Infernal), 2_900), Some(100));
+        assert!(st.smooth_pickup_ratio(2_900).is_none());
         assert_eq!(st.on_title("[||||   ] 47%", 1_200), Some(47));
-        assert!(st.smooth_pickup_ratio(1_400).is_some_and(|r| (r - 0.47).abs() < 0.01));
 
         assert!(!st.on_chat(
             "Bob: You retrieved some of Elle's supplies from the Lava!",
@@ -660,12 +855,22 @@ mod tests {
         assert_eq!(st.crate_hitboxes.len(), 2);
         assert!(st.completed_piles.contains(&0));
         assert!(!st.completed_piles.contains(&1));
+        assert_eq!(st.remaining_drop_off_piles(&piles).len(), 5);
+        assert!(st.completed_pile_ids(&piles).contains(&7));
 
         st.detect_and_check_no_pre([-142.5, 77.0, -151.0], 1_600, &cfg, &mut outbox, false);
         assert_eq!(st.detected_pre, Some(Pre::X));
         assert!(st.second_supply_reported);
         assert_eq!(st.missing_pre_id, Some(2));
         assert_eq!(outbox.poll(1_600), Some("/pc No X Cannon!".into()));
+        assert!(st.evaluate_second_supply_alert(1_650, true));
+        assert!(!st.evaluate_second_supply_alert(1_700, true));
+        assert_eq!(st.second_supply_dest, Some("SQUARE"));
+        assert_eq!(
+            st.active_second_supply_callout(2_000).map(|(t, _, _)| t),
+            Some("GO SQUARE!")
+        );
+        assert!(st.active_second_supply_callout(7_000).is_none());
 
         st.on_entities(
             vec![],
@@ -683,9 +888,15 @@ mod tests {
 
     #[test]
     fn crate_reel_range_checks_xz_radius_and_bounds() {
-        assert!(crate_in_reel_range([0.0, 80.0, 0.0], [10.0, 75.0, 0.0], 12.0));
-        assert!(crate_in_reel_range([0.0, 80.0, 0.0], [12.0, 75.0, 0.0], 12.0));
-        assert!(!crate_in_reel_range([0.0, 80.0, 0.0], [12.1, 75.0, 0.0], 12.0));
+        assert_eq!(SUPPLY_REEL_RADIUS, 5.0);
+        assert!(crate_in_reel_range([0.0, 80.0, 0.0], [5.0, 75.0, 0.0], SUPPLY_REEL_RADIUS));
+        assert!(!crate_in_reel_range([0.0, 80.0, 0.0], [5.1, 75.0, 0.0], SUPPLY_REEL_RADIUS));
+        assert!(bobber_in_reel_range([3.0, 75.9, 0.0], [0.0, 75.0, 0.0], SUPPLY_REEL_RADIUS));
+        assert!(bobber_in_reel_range([5.0, 77.0, 0.0], [0.0, 75.0, 0.0], SUPPLY_REEL_RADIUS));
+        assert!(bobber_in_reel_range([5.0, 70.0, 0.0], [0.0, 75.0, 0.0], SUPPLY_REEL_RADIUS));
+        assert!(!bobber_in_reel_range([0.0, 77.1, 0.0], [0.0, 75.0, 0.0], SUPPLY_REEL_RADIUS));
+        assert!(!bobber_in_reel_range([0.0, 69.9, 0.0], [0.0, 75.0, 0.0], SUPPLY_REEL_RADIUS));
+        assert!(!bobber_in_reel_range([5.1, 75.5, 0.0], [0.0, 75.0, 0.0], SUPPLY_REEL_RADIUS));
         assert!(!crate_in_reel_range([0.0, 80.0, 0.0], [1.0, 75.0, 0.0], 0.0));
         assert!(!crate_in_reel_range([0.0, 80.0, 0.0], [1.0, 75.0, 0.0], -5.0));
         assert!(!crate_in_reel_range([0.0, 80.0, 0.0], [1.0, 75.0, 0.0], f64::NAN));

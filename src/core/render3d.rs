@@ -215,6 +215,16 @@ pub fn draw_beacon_beam(
         f64::from(block_pos[1]),
         f64::from(block_pos[2]) + 0.5,
     ];
+    draw_beacon_beam_at(draw, base, height, color, depth)
+}
+
+pub fn draw_beacon_beam_at(
+    draw: &mut dyn WorldDrawContext,
+    base: [f64; 3],
+    height: u32,
+    color: u32,
+    depth: WorldDepth,
+) -> Result<(), DrawError> {
     draw.beam(&WorldBeam::new(base, height, color, depth))
 }
 

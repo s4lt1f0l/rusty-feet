@@ -18,9 +18,10 @@ use core::hud::{
     SOLO_DPS_HUD, STOMACH_HP_HUD, TIMECHARM_HUD, ULTRA_RARE_HUD, VAMPIRE_ALERT_HUD,
 };
 use core::item::{
-    SyntheticStackCache, etherwarp_range, item_dyed_color, item_hover_name_plain, item_lore_plain,
-    item_weapon_strength, legacy_to_text, skyblock_custom_data_int, skyblock_custom_data_string,
-    skyblock_enchantments, skyblock_item_id,
+    SyntheticStackCache, etherwarp_item_info, item_dyed_color, item_hover_name_plain,
+    item_lore_plain, item_weapon_strength, legacy_to_text, skyblock_custom_data_int,
+    skyblock_custom_data_string, skyblock_enchantments, skyblock_item_id,
+    skyblock_rune_whitelist_key,
 };
 use core::location::{Island, LocationState};
 use core::party::PartyState;
@@ -31,7 +32,9 @@ use core::repo::RepoStore;
 use core::text::strip_control_codes;
 use core::ticks::TickScheduler;
 use core::ui::{self, ActiveScreen, ClickGuiState, UiAction};
-use features::dungeon::etherwarp_aim::{self, EtherwarpHit};
+use features::dungeon::etherwarp_aim::{
+    self, BlockFlags, EtherwarpConfig, EtherwarpHit, EtherwarpSoundAction,
+};
 use features::dungeon::route_guide::{self, RouteGuideState};
 use features::kuudra::armor_stacks::{ArmorPieceSummary, ArmorStacksState, parse_max_stacks_from_lore};
 use features::kuudra::build::{self, BuildState};
@@ -44,22 +47,41 @@ use features::kuudra::p5_timer::{
     P5TimerState, kuudra_direction, kuudra_distance, kuudra_hp_summary, predicted_kuudra_bbox,
     terracotta_danger_phase,
 };
-use features::kuudra::pearls::PearlsState;
+use features::kuudra::pearls::{PearlMarker, PearlsState};
 use features::kuudra::qol::{self, RequeueState, ShitterList};
 use features::kuudra::reminders::{
     KuudraRemindersState, format_stomach_hp, is_in_stomach, is_tuxedo_chestplate,
 };
 use features::kuudra::state::{KuudraRunState, KuudraTier};
-use features::kuudra::supplies::{SuppliesConfig, SuppliesState, crate_in_reel_range};
+use features::kuudra::supplies::{
+    self, SUPPLY_REEL_RADIUS, SuppliesConfig, SuppliesState, bobber_in_reel_range,
+    crate_in_reel_range, pile_from_no_pre_id,
+};
 use features::kuudra::trackers::{ChestCounterState, KuudraTrackersState};
 use features::kuudra::waypoints_data::{KuudraWaypoints, load_kuudra_waypoints};
 use features::kuudra::{scan_kuudra_world, worn_armor_stacks};
 use features::render::armor_hud::{self, DurabilityMode};
+use features::render::arrow_hitboxes::{self, ArrowHitboxesConfig};
+use features::render::block_overlay::{self, BlockOverlayConfig};
+use features::render::camera_tweaks::{self, CameraTweaksConfig, HurtCamAction};
+use features::render::chat_waypoints::{ChatWaypointsConfig, ChatWaypointsState};
 use features::render::cps_counter::CpsState;
+use features::render::dropped_items::{self, DroppedItemsConfig};
+use features::render::hud_hiders::{self, HudHidersConfig, StatusHeartKind, StatusRowSnapshot};
 use features::render::lava_replacement::{self, LavaReplaceConfig, WATER_TINT_ARGB};
+use features::render::loading_screen::{self, LoadingScreenConfig};
 use features::render::mob_health_bars::{self, MobBarEntry, MobHealthBarsState};
+use features::render::nametag_hider::{self, NametagHiderConfig};
 use features::render::peach_blossom::{self, PeachBlossomRng};
+use features::render::player_visuals::{self, PlayerVisualsConfig};
 use features::render::rarity_outline::{self, SkyBlockRarity};
+use features::render::render_hiders;
+use features::render::sound_manager::{
+    self, SOUND_MANAGER_FILE, SoundDecision, SoundManagerPresetFlags, SoundManagerState,
+    SoundRule,
+};
+use features::render::time_dark_mode::{self, TimeDarkConfig};
+use features::render::viewmodel::{self, ViewmodelConfig};
 use features::rift::crux_talisman::{CruxTalismanState, format_crux_hud, parse_crux_talisman_lore};
 use features::rift::dance_room::{DanceRoomState, DanceSoundEvent, classify_dance_sound};
 use features::rift::enigma_souls::{EnigmaSoulsState, is_enigma_unlock_chat};
@@ -82,7 +104,9 @@ use features::skyblock::croesus_profit::{
     is_dungeon_chest_title, is_kuudra_chest_title, parse_coin_cost, parse_croesus_slot_lore,
     resolve_chest_slot_reward,
 };
-use features::skyblock::dye_preview::{DYES_URL, DyePreviewState, DyeUiAction};
+use features::skyblock::dye_preview::{
+    self, DYES_URL, DyePreviewState, DyeUiAction,
+};
 use features::skyblock::item_list::{self, ItemListState};
 use features::skyblock::key_shortcuts::{
     KEY_SHORTCUTS_FILE, KeyShortcutsState, display_key_label, is_unbound_key,
@@ -121,33 +145,55 @@ use features::skyblock::ultra_rare_book_alert::{
     UltraRareState, detect_ultra_rare_slot, is_superpairs_title,
 };
 use mod_api::{
-    AddSectionGeometryEvent, BlockKey, BlockPart, BlockRenderVisibilityEvent, ClickInput,
+    AddSectionGeometryEvent, BiomeColorsEvent, BlockEntityDrawContext, BlockHighlightEvent,
+    BlockKey, BlockPart,
+    BlockRenderVisibilityEvent, BlockScreenEffect,
+    CameraDistanceEvent, CameraOverlay, CameraOverlayPreEvent, CameraSubmersionEvent, CameraType,
+    CameraTypeCycleEvent, ClickInput,
     ClientBlockChangedEvent, ClientChatClearEvent, ClientChatReceivedEvent, ClientClickInputEvent,
     ClientConnectionInitEvent, ClientHost,
     ClientHttpResponseEvent, ClientLevelLoadEvent, ClientLevelUnloadEvent, ClientOption,
     ClientOptionValue, ClientPacketEvent,
     ClientPacketSendEvent, ClientParticleAddedEvent, ClientPlayerLoggingOutEvent,
-    ClientTickPostEvent, Command, CommandEvent, ConfigFiles, ConfigPath, ContainerMouseInput,
-    ContainerMouseInputPreEvent, DrawContext, EquipmentSlot, Flow, GuiLayerPreEvent, Hand, Hooks,
+    ClientTickPostEvent, Command, CommandEvent, ComputeHandFovEvent, ConfigFiles, ConfigPath,
+    ContainerMouseInput,
+    ContainerMouseInputPreEvent, DarknessScaleEvent, DrawContext, EquipmentRenderPart,
+    EquipmentRenderSlot,
+    EquipmentSlot, ExtractBlockScreenEffectEvent, FogType, Flow, GuiDraw, GuiEntity,
+    GuiEntityLook, GuiEntityView, GuiLayerPreEvent, Hand, HealthHudEvent, Hooks,
     HttpFailure,
-    HttpOutcome, InputKeyEvent, ItemTooltipEvent, KeyAction, KeyConflictContext,
-    KeyMappingPreEvent, KeyRegistration, LightLayer, LoopContext, MenuClick, MenuSlotKind,
-    MouseButton, MouseButtonPostEvent, NightVisionScaleEvent, ParticleKey, ParticleOptions,
+    HttpOutcome, HurtCameraEvent, Identifier, InputKeyEvent, ItemDisplayContext, ItemStack,
+    ItemTooltipEvent, KeyAction,
+    KeyConflictContext,
+    KeyMappingPreEvent, KeyRegistration, LevelLoadingStyleEvent, LightLayer, LivingModelPosedEvent,
+    LoopContext, MenuClick,
+    MenuSlotKind,
+    MouseButton, MouseButtonPostEvent, NauseaDistortionPreEvent, NightVisionScaleEvent,
+    ParticleKey, ParticleOptions,
     PlaySoundEvent,
-    RegisterClientCommandsEvent, Registrar, RegistrationContext, RenderGuiPostEvent,
-    RenderLivingTintEvent, RenderNameTagEvent, ScreenCharTypedPreEvent, ScreenClosingEvent,
+    RegisterClientCommandsEvent, Registrar, RegistrationContext, RenderEntityFlamesPreEvent,
+    RenderFramePreEvent,
+    RenderGuiPostEvent,
+    RenderHandEvent, RenderLivingTintEvent, RenderNameTagEvent, RenderNonLivingPreEvent,
+    RenderPlayerPreEvent, RenderWeatherEvent, RenderWornEquipmentEvent, ScreenCharTypedPreEvent,
+    ScreenClosingEvent,
     ScreenExclusionAreasEvent,
     ScreenKeyPressedPreEvent, ScreenKeyReleasedPreEvent, ScreenMouseButtonPressedPreEvent,
     ScreenMouseButtonReleasedPreEvent,
     ScreenMouseDraggedPreEvent, ScreenMouseScrolledPreEvent, ScreenRenderForegroundEvent,
     ScreenRenderInventoryMobEffectsEvent, ScreenRenderPostEvent,
-    SectionGeometry, SectionGeometryContext, SectionQuad, SoundPlay, SubmitCustomGeometryEvent,
-    SwapWith, Text, TextHover, WorldDepth,
+    ScreenTransparentBackgroundEvent, SectionGeometry, SectionGeometryContext, SectionQuad,
+    ShouldCauseReequipAnimationInSlotEvent, SkyEnvironmentEvent,
+    SoundPlay, SubmitCustomGeometryEvent,
+    SwapWith, Text, TextHover, TickWeatherEffectsEvent, WorldDepth, WorldDrawContext,
 };
+use mod_api::client::hud_layout::{Blend, HeartKind};
 use mod_api::text::{TextClick, TextStyle};
+use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 const MOD_ID: &str = "feet";
 const SESSION_SYNC_INTERVAL_TICKS: u64 = 10;
@@ -158,7 +204,6 @@ const KEY_PCMD_RUN: &str = "pcmd_run";
 struct PackDisablerLive {
     block_mode: PackBlockMode,
     strip_mode: ModelStripMode,
-    keep_runes: bool,
     state: PackDisablerState,
 }
 
@@ -167,7 +212,6 @@ impl Default for PackDisablerLive {
         Self {
             block_mode: PackBlockMode::HypixelOnly,
             strip_mode: ModelStripMode::KeepWhitelisted,
-            keep_runes: true,
             state: PackDisablerState::default(),
         }
     }
@@ -218,16 +262,33 @@ pub fn pack_disabler_item_active() -> bool {
         && !PACK_DISABLER_REENTRY.with(Cell::get)
 }
 
+pub fn pack_disabler_hotbar_uncached() -> bool {
+    PACK_DISABLER_ITEM_ACTIVE.load(Ordering::Acquire)
+        || DYE_PREVIEW_ACTIVE.load(Ordering::Acquire)
+}
+
+pub fn pack_disabler_format_rune_key(rune_name: &str, level: i32) -> Option<String> {
+    pack_disabler::format_rune_whitelist_key(rune_name, level)
+}
+
 pub fn pack_disabler_resolve_rewrite(
     sb_id: Option<&str>,
     uuid: Option<&str>,
     item_model: Option<&str>,
+    rune_key: Option<&str>,
+    model_loaded: bool,
 ) -> Option<PackDisablerItemRewrite> {
     let live = pack_disabler_live()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    live.state
-        .resolve_item_rewrite(live.strip_mode, live.keep_runes, sb_id, uuid, item_model)
+    live.state.resolve_item_rewrite(
+        live.strip_mode,
+        sb_id,
+        uuid,
+        item_model,
+        rune_key,
+        model_loaded,
+    )
 }
 
 fn sync_pack_disabler_live(config: &FeetConfig, state: &PackDisablerState) {
@@ -245,9 +306,7 @@ fn sync_pack_disabler_live(config: &FeetConfig, state: &PackDisablerState) {
         3,
         0,
     ));
-    let keep_runes = config.setting_bool("pack_disabler", "keep_runes", true);
-    let has_replacements = state.replacements.iter().any(|r| r.enabled);
-    let item_en = mod_en && (has_replacements || strip_mode != ModelStripMode::KeepAll);
+    let item_en = mod_en;
     {
         let mut live = pack_disabler_live()
             .lock()
@@ -255,7 +314,6 @@ fn sync_pack_disabler_live(config: &FeetConfig, state: &PackDisablerState) {
         let last_url = live.state.last_pack_url.clone();
         live.block_mode = block_mode;
         live.strip_mode = strip_mode;
-        live.keep_runes = keep_runes;
         live.state.whitelist = state.whitelist.clone();
         live.state.replacements = state.replacements.clone();
         if live.state.last_pack_url.is_none() {
@@ -264,6 +322,136 @@ fn sync_pack_disabler_live(config: &FeetConfig, state: &PackDisablerState) {
     }
     PACK_DISABLER_BLOCK_ACTIVE.store(block_en, Ordering::Release);
     PACK_DISABLER_ITEM_ACTIVE.store(item_en, Ordering::Release);
+}
+
+#[derive(Default)]
+struct DyePreviewLive {
+    preview_open: bool,
+    stay_enabled: bool,
+    preview_picks: [Option<String>; 4],
+    worn_keys: [Option<String>; 4],
+    saved: std::collections::HashMap<String, String>,
+    dyes: std::collections::HashMap<String, Vec<u32>>,
+}
+
+static DYE_PREVIEW_ACTIVE: AtomicBool = AtomicBool::new(false);
+static DYE_PREVIEW_NOW_MS: AtomicU64 = AtomicU64::new(0);
+static DYE_PREVIEW_LIVE: OnceLock<Mutex<DyePreviewLive>> = OnceLock::new();
+
+thread_local! {
+    static DYE_LOCAL_ARMOR: Cell<bool> = const { Cell::new(false) };
+}
+
+fn dye_preview_live() -> &'static Mutex<DyePreviewLive> {
+    DYE_PREVIEW_LIVE.get_or_init(|| Mutex::new(DyePreviewLive::default()))
+}
+
+pub fn dye_preview_enter_local_armor() {
+    DYE_LOCAL_ARMOR.with(|d| d.set(true));
+}
+
+pub fn dye_preview_exit_local_armor() {
+    DYE_LOCAL_ARMOR.with(|d| d.set(false));
+}
+
+pub fn dye_preview_local_armor_active() -> bool {
+    DYE_PREVIEW_ACTIVE.load(Ordering::Acquire) && DYE_LOCAL_ARMOR.with(Cell::get)
+}
+
+pub fn dye_preview_item_active() -> bool {
+    DYE_PREVIEW_ACTIVE.load(Ordering::Acquire) && !PACK_DISABLER_REENTRY.with(Cell::get)
+}
+
+pub fn dye_preview_armor_abgr(
+    item_id: &str,
+    uuid: Option<&str>,
+    sb_id: Option<&str>,
+) -> Option<u32> {
+    let slot = dye_preview::armor_slot_for_item(item_id)?;
+    let live = dye_preview_live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dye_id = if live.preview_open {
+        live.preview_picks[slot].as_deref()
+    } else if live.stay_enabled {
+        let key = dye_preview::item_save_key(uuid, sb_id, Some(item_id))?;
+        live.saved.get(&key).map(String::as_str)
+    } else {
+        None
+    }?;
+    let frames = live.dyes.get(dye_id)?;
+    let rgb = dye_preview::color_from_frames(frames, DYE_PREVIEW_NOW_MS.load(Ordering::Relaxed))? as u32;
+    Some(dye_preview::rgb_to_abgr(rgb))
+}
+
+pub fn dye_preview_item_color(
+    item_id: &str,
+    uuid: Option<&str>,
+    sb_id: Option<&str>,
+) -> Option<i32> {
+    if !dye_preview::is_dyeable_item(item_id) {
+        return None;
+    }
+    let key = dye_preview::item_save_key(uuid, sb_id, Some(item_id))?;
+    let live = dye_preview_live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dye_id = if live.preview_open {
+        live.worn_keys
+            .iter()
+            .enumerate()
+            .find_map(|(i, wk)| (wk.as_deref() == Some(key.as_str())).then_some(i))
+            .and_then(|slot| live.preview_picks[slot].as_deref())
+            .or_else(|| live.stay_enabled.then(|| live.saved.get(&key).map(String::as_str)).flatten())
+    } else if live.stay_enabled {
+        live.saved.get(&key).map(String::as_str)
+    } else {
+        None
+    }?;
+    let frames = live.dyes.get(dye_id)?;
+    dye_preview::color_from_frames(frames, DYE_PREVIEW_NOW_MS.load(Ordering::Relaxed))
+}
+
+fn sync_dye_preview_live(config: &FeetConfig, state: &DyePreviewState, preview_open: bool) {
+    let mod_en = config.module_enabled("dye_preview", false);
+    let stay_enabled = mod_en && config.setting_choice("dye_preview", "mode", 2, 0) == 1;
+    let has_picks = state.preview_picks.iter().any(Option::is_some);
+    let active = !state.dyes.is_empty()
+        && ((preview_open && has_picks) || (stay_enabled && !state.saved.is_empty()));
+    {
+        let mut live = dye_preview_live()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        live.preview_open = preview_open;
+        live.stay_enabled = stay_enabled;
+        live.preview_picks = state.preview_picks.clone();
+        live.worn_keys = state.worn_keys.clone();
+        live.saved = state.saved.clone();
+        if live.dyes.len() != state.dyes.len() {
+            live.dyes = state
+                .dyes
+                .iter()
+                .map(|d| (d.id.clone(), d.frames.clone()))
+                .collect();
+        }
+    }
+    DYE_PREVIEW_ACTIVE.store(active, Ordering::Release);
+}
+
+fn read_worn_dye_keys(host: &dyn ClientHost) -> [Option<String>; 4] {
+    let eq = [
+        EquipmentSlot::Head,
+        EquipmentSlot::Chest,
+        EquipmentSlot::Legs,
+        EquipmentSlot::Feet,
+    ];
+    std::array::from_fn(|i| {
+        let stack = host.local_equipment(eq[i])?;
+        let uuid = skyblock_custom_data_string(&stack, "uuid");
+        let sb_id = skyblock_item_id(&stack);
+        let mc_item = stack.item().id(host);
+        dye_preview::item_save_key(uuid.as_deref(), sb_id.as_deref(), Some(&mc_item))
+    })
 }
 
 struct RuntimeState {
@@ -313,6 +501,12 @@ struct RuntimeState {
     kuudra_waypoints_loaded: bool,
     kuudra_supplies: SuppliesState,
     kuudra_pearls: PearlsState,
+    kuudra_pearl_markers: Vec<PearlMarker>,
+    last_title_packet_seq: u64,
+    last_title_clear_seq: u64,
+    last_title_text: Option<String>,
+    last_subtitle_text: Option<String>,
+    chat_waypoints: ChatWaypointsState,
     kuudra_build: BuildState,
     kuudra_elle_pos: Option<[f64; 3]>,
     kuudra_fresh_ids: Vec<(u32, String)>,
@@ -326,7 +520,6 @@ struct RuntimeState {
     pending_close_server_screen: bool,
     pending_shop_click_slot: Option<usize>,
     repo: RepoStore,
-    etherwarp_hit: Option<EtherwarpHit>,
     route_guide: RouteGuideState,
     navigation: NavigationState,
     corpse_path: CorpsePathfinderState,
@@ -353,12 +546,12 @@ struct RuntimeState {
     key_shortcuts: KeyShortcutsState,
     loadout_keybinds: LoadoutKeybindsState,
     pack_disabler: PackDisablerState,
+    sound_manager: SoundManagerState,
     pending_loadout_click_slot: Option<usize>,
-    saved_view_bobbing: Option<bool>,
-    applied_view_bobbing: Option<bool>,
     saved_fullbright: Option<bool>,
     saved_brightness: Option<f32>,
     applied_fullbright: Option<bool>,
+    lava_remesh_pulse: bool,
     pending_keybind_updates: Vec<(&'static str, String)>,
 }
 
@@ -411,6 +604,12 @@ impl Default for RuntimeState {
             kuudra_waypoints_loaded: false,
             kuudra_supplies: SuppliesState::default(),
             kuudra_pearls: PearlsState::default(),
+            kuudra_pearl_markers: Vec::new(),
+            last_title_packet_seq: 0,
+            last_title_clear_seq: 0,
+            last_title_text: None,
+            last_subtitle_text: None,
+            chat_waypoints: ChatWaypointsState::default(),
             kuudra_build: BuildState::default(),
             kuudra_elle_pos: None,
             kuudra_fresh_ids: Vec::new(),
@@ -424,7 +623,6 @@ impl Default for RuntimeState {
             pending_close_server_screen: false,
             pending_shop_click_slot: None,
             repo: RepoStore::default(),
-            etherwarp_hit: None,
             route_guide: RouteGuideState::default(),
             navigation: NavigationState::default(),
             corpse_path: CorpsePathfinderState::default(),
@@ -451,12 +649,12 @@ impl Default for RuntimeState {
             key_shortcuts: KeyShortcutsState::default(),
             loadout_keybinds: LoadoutKeybindsState::default(),
             pack_disabler: PackDisablerState::default(),
+            sound_manager: SoundManagerState::default(),
             pending_loadout_click_slot: None,
-            saved_view_bobbing: None,
-            applied_view_bobbing: None,
             saved_fullbright: None,
             saved_brightness: None,
             applied_fullbright: None,
+            lava_remesh_pulse: false,
             pending_keybind_updates: Vec::new(),
         }
     }
@@ -503,9 +701,21 @@ impl RuntimeState {
                 self.active_screen = ActiveScreen::PackDisabler;
                 self.pack_disabler.focused_field = None;
             }
+            UiAction::OpenDyePreview => {
+                if self.dye_preview.dyes.is_empty() && !self.dye_preview.dyes_requested {
+                    self.dye_preview.dyes_requested = true;
+                    self.http_queue
+                        .enqueue(DYES_URL, core::http::HttpPurpose::DyeList);
+                }
+                self.active_screen = ActiveScreen::DyePreview;
+                self.dye_preview.search_focused = false;
+                sync_dye_preview_live(&self.config, &self.dye_preview, true);
+            }
             UiAction::SwitchToHudEditor => {
                 self.active_screen = ActiveScreen::HudEditor;
                 self.hud_editor.dragging = None;
+                self.hud_editor.resizing = None;
+                self.hud_editor.selected = None;
             }
             UiAction::CloseScreen => {
                 self.pending_close = true;
@@ -544,6 +754,19 @@ impl RuntimeState {
         }
         if !self.dye_preview.loaded {
             self.dye_preview.load(files);
+            if !self.dye_preview.saved.is_empty()
+                && self.dye_preview.dyes.is_empty()
+                && !self.dye_preview.dyes_requested
+            {
+                self.dye_preview.dyes_requested = true;
+                self.http_queue
+                    .enqueue(DYES_URL, core::http::HttpPurpose::DyeList);
+            }
+            sync_dye_preview_live(
+                &self.config,
+                &self.dye_preview,
+                self.active_screen == ActiveScreen::DyePreview,
+            );
         }
         if !self.timecharm.loaded {
             self.timecharm.load(files);
@@ -599,11 +822,63 @@ impl RuntimeState {
             self.pack_disabler.load_from_json(&raw);
             sync_pack_disabler_live(&self.config, &self.pack_disabler);
         }
+        if !self.sound_manager.loaded {
+            let raw = ConfigPath::new(SOUND_MANAGER_FILE)
+                .ok()
+                .and_then(|p| files.read(&p).ok())
+                .and_then(|b| String::from_utf8(b).ok())
+                .unwrap_or_default();
+            self.sound_manager.load_from_json(&raw);
+        }
+    }
+
+    fn chat_waypoints_cfg(&self) -> ChatWaypointsConfig {
+        ChatWaypointsConfig {
+            from_party: self
+                .config
+                .setting_bool("chat_waypoints", "from_party", true),
+            from_guild: self
+                .config
+                .setting_bool("chat_waypoints", "from_guild", true),
+            from_coop: self
+                .config
+                .setting_bool("chat_waypoints", "from_coop", true),
+            from_all: self.config.setting_bool("chat_waypoints", "from_all", true),
+            personal_waypoint: self
+                .config
+                .setting_bool("chat_waypoints", "personal_waypoint", false),
+            duration_ms: (self.config.setting_number(
+                "chat_waypoints",
+                "duration_secs",
+                10.0,
+                300.0,
+                60.0,
+            ) * 1_000.0)
+                .round() as u64,
+            through_walls: self
+                .config
+                .setting_bool("chat_waypoints", "through_walls", true),
+            show_beam: self
+                .config
+                .setting_bool("chat_waypoints", "show_beam", true),
+            show_distance: self
+                .config
+                .setting_bool("chat_waypoints", "show_distance", true),
+        }
     }
 
     fn supplies_cfg(&self) -> SuppliesConfig {
         SuppliesConfig {
             beacons: self.config.setting_bool("kuudra_supplies", "beacons", true),
+            pile_waypoints: self
+                .config
+                .setting_bool("kuudra_supplies", "pile_waypoints", true),
+            hide_supply_stands: self
+                .config
+                .setting_bool("kuudra_supplies", "hide_supply_stands", true),
+            second_supply_alert: self
+                .config
+                .setting_bool("kuudra_supplies", "second_supply_alert", true),
             priority_hud: self
                 .config
                 .setting_bool("kuudra_supplies", "priority_hud", true),
@@ -638,13 +913,6 @@ impl RuntimeState {
             reel_range: self
                 .config
                 .setting_bool("kuudra_supplies", "reel_range", true),
-            reel_range_radius: self.config.setting_number(
-                "kuudra_supplies",
-                "reel_range_radius",
-                6.0,
-                20.0,
-                12.0,
-            ),
         }
     }
 
@@ -707,8 +975,22 @@ impl RuntimeState {
             }
             self.pack_disabler.dirty = false;
         }
+        if self.sound_manager.loaded && self.sound_manager.dirty {
+            if let Ok(path) = ConfigPath::new(SOUND_MANAGER_FILE) {
+                let text = self.sound_manager.to_json();
+                let _ = files.write(&path, text.as_bytes());
+            }
+            self.sound_manager.dirty = false;
+        }
         if self.config_loaded && self.pack_disabler.loaded {
             sync_pack_disabler_live(&self.config, &self.pack_disabler);
+        }
+        if self.config_loaded && self.dye_preview.loaded {
+            sync_dye_preview_live(
+                &self.config,
+                &self.dye_preview,
+                self.active_screen == ActiveScreen::DyePreview,
+            );
         }
     }
 
@@ -729,6 +1011,9 @@ impl RuntimeState {
         self.kuudra_run.on_level_unload();
         self.kuudra_supplies.on_run_reset();
         self.kuudra_pearls.reset();
+        self.kuudra_pearl_markers.clear();
+        self.last_title_text = None;
+        self.last_subtitle_text = None;
         self.kuudra_build.reset();
         self.kuudra_trackers.on_level_unload();
         self.kuudra_elle_pos = None;
@@ -760,7 +1045,7 @@ impl RuntimeState {
         self.pending_slot_lock_msg = None;
         self.corpse_profit.clear_capture();
         self.reset_kuudra_transient_state();
-        self.etherwarp_hit = None;
+        self.chat_waypoints.clear();
         self.route_guide.reset_level();
         self.navigation.reset_world();
         self.corpse_path.reset_level();
@@ -1060,6 +1345,7 @@ impl BlockPart for LavaVisibilityPart {
 struct LavaWaterSectionGeometry {
     lava_key: Arc<OnceLock<BlockKey>>,
     active: Arc<AtomicBool>,
+    tint_argb: Arc<AtomicU32>,
 }
 
 impl SectionGeometry for LavaWaterSectionGeometry {
@@ -1070,6 +1356,13 @@ impl SectionGeometry for LavaWaterSectionGeometry {
         let Some(&lava_key) = self.lava_key.get() else {
             return;
         };
+        let raw_color = self.tint_argb.load(Ordering::Acquire);
+        let quad_color = if raw_color == 0 {
+            WATER_TINT_ARGB
+        } else {
+            raw_color
+        };
+        let translucent = lava_replacement::is_translucent_argb(quad_color);
         let mut quads: Vec<(&'static str, SectionQuad)> = Vec::new();
         {
             let level = context.level();
@@ -1096,9 +1389,9 @@ impl SectionGeometry for LavaWaterSectionGeometry {
                                         x as f32, y as f32, z as f32,
                                     ),
                                     uvs: [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
-                                    color: WATER_TINT_ARGB,
+                                    color: quad_color,
                                     light,
-                                    translucent: false,
+                                    translucent,
                                 },
                             ));
                         }
@@ -1118,9 +1411,9 @@ impl SectionGeometry for LavaWaterSectionGeometry {
                                     SectionQuad {
                                         positions,
                                         uvs: [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
-                                        color: WATER_TINT_ARGB,
+                                        color: quad_color,
                                         light,
-                                        translucent: false,
+                                        translucent,
                                     },
                                 ));
                             }
@@ -1135,6 +1428,47 @@ impl SectionGeometry for LavaWaterSectionGeometry {
             }
         }
     }
+}
+
+struct BlockOverlayFrameTarget {
+    seen_frame: u64,
+    boxes: Vec<([f64; 3], [f64; 3])>,
+}
+
+#[derive(Default)]
+struct DroppedItemFrameDraws {
+    seen_frame: u64,
+    entries: Vec<([f64; 3], u32, f32)>,
+}
+
+#[derive(Default)]
+struct ArrowFramePositions {
+    seen_frame: u64,
+    positions: Vec<[f64; 3]>,
+}
+
+#[derive(Default)]
+struct SoundManagerLive {
+    presets: SoundManagerPresetFlags,
+    rules: Vec<SoundRule>,
+}
+
+struct RenderHiderParticleKeys {
+    damage_indicator: ParticleKey,
+    heart: ParticleKey,
+    entity_effect: ParticleKey,
+    instant_effect: ParticleKey,
+    crit: ParticleKey,
+    enchanted_hit: ParticleKey,
+    sweep_attack: ParticleKey,
+    flame: ParticleKey,
+    soul_fire_flame: ParticleKey,
+    small_flame: ParticleKey,
+    lava: ParticleKey,
+    smoke: ParticleKey,
+    large_smoke: ParticleKey,
+    firework: ParticleKey,
+    flash: ParticleKey,
 }
 
 #[derive(Default)]
@@ -1153,6 +1487,10 @@ struct Feet {
     cherry_particle_key: Mutex<Option<ParticleKey>>,
     lava_active: Arc<AtomicBool>,
     lava_block_key: Arc<OnceLock<BlockKey>>,
+    lava_tint_argb: Arc<AtomicU32>,
+    lava_clear_fog: AtomicBool,
+    water_clear_fog: AtomicBool,
+    water_tint_packed: AtomicU32,
     ballista_sound_replace: AtomicBool,
     kuudra_build_active: AtomicBool,
     explosion_key: OnceLock<ParticleKey>,
@@ -1160,19 +1498,1190 @@ struct Feet {
     kuudra_qol_in_kuudra: AtomicBool,
     kuudra_qol_hide_boss_bar: AtomicBool,
     kuudra_qol_hide_title: AtomicBool,
+    kuudra_supplies_hide_title: AtomicBool,
     kuudra_qol_hide_explosions: AtomicBool,
     kuudra_qol_hide_stands: AtomicBool,
+    kuudra_hide_supply_stands: AtomicBool,
+    kuudra_hidden_supply_stand_ids: Mutex<HashSet<u32>>,
+    kuudra_useless_stand_ids: Mutex<HashSet<u32>>,
+    title_packet_seq: AtomicU64,
+    title_clear_seq: AtomicU64,
+    pending_pearl_ready_sound: AtomicBool,
     kuudra_qol_block_jump: AtomicBool,
     protect_item_en: AtomicBool,
     slot_locking_en: AtomicBool,
     hide_inv_effects: AtomicBool,
     hide_hud_effects: AtomicBool,
     full_bright_no_flicker: AtomicBool,
+    viewmodel_active: AtomicBool,
+    viewmodel_cfg: Mutex<ViewmodelConfig>,
+    camera_tweaks_active: AtomicBool,
+    camera_tweaks_cfg: Mutex<CameraTweaksConfig>,
+    time_dark_sky_active: AtomicBool,
+    time_dark_day_time: AtomicI64,
+    time_dark_clear_weather: AtomicBool,
+    time_dark_world_argb: AtomicU32,
+    time_dark_gui_active: AtomicBool,
+    time_dark_gui_argb: AtomicU32,
+    frame_counter: AtomicU64,
+    block_overlay_active: AtomicBool,
+    block_overlay_cfg: Mutex<BlockOverlayConfig>,
+    block_overlay_target: Mutex<Option<BlockOverlayFrameTarget>>,
+    dropped_items_active: AtomicBool,
+    dropped_items_cfg: Mutex<DroppedItemsConfig>,
+    dropped_item_draws: Mutex<DroppedItemFrameDraws>,
+    player_visuals_active: AtomicBool,
+    player_scale_active: AtomicBool,
+    local_player_entity_id: AtomicU32,
+    player_visuals_cfg: Mutex<PlayerVisualsConfig>,
+    nametag_hider_active: AtomicBool,
+    nametag_hider_cfg: Mutex<NametagHiderConfig>,
+    render_hiders_particles: AtomicU32,
+    render_hiders_overlays: AtomicU32,
+    render_hiders_entities: AtomicU32,
+    render_hider_keys: OnceLock<RenderHiderParticleKeys>,
+    hud_hiders_status_active: AtomicBool,
+    hud_hiders_offhand_active: AtomicBool,
+    hud_hiders_cfg: Mutex<HudHidersConfig>,
+    loading_screen_active: AtomicBool,
+    loading_screen_cfg: Mutex<LoadingScreenConfig>,
+    arrow_hitboxes_active: AtomicBool,
+    arrow_hitboxes_cfg: Mutex<ArrowHitboxesConfig>,
+    arrow_frame_positions: Mutex<ArrowFramePositions>,
+    sound_manager_active: AtomicBool,
+    sound_manager_live: Mutex<SoundManagerLive>,
+    sound_log_queue: Mutex<Vec<String>>,
+    section11_synced_once: AtomicBool,
+    lava_refresh_pending: AtomicBool,
+    water_refresh_pending: AtomicBool,
+    etherwarp_active: AtomicBool,
+    etherwarp_sound_active: AtomicBool,
+    etherwarp_cfg: Mutex<EtherwarpConfig>,
+    etherwarp_frame_hit: Mutex<Option<EtherwarpHit>>,
 }
 
 impl Feet {
     fn lock_state(&self) -> std::sync::MutexGuard<'_, RuntimeState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn sync_section11_caches_from_state(
+        &self,
+        st: &mut RuntimeState,
+        local_id: u32,
+        advance_lava_pulse: bool,
+    ) -> (bool, bool) {
+        let lava_en = st.config.module_enabled("lava_replacement", false);
+        let lava_cfg = LavaReplaceConfig {
+            enabled: lava_en,
+            everywhere: st.config.setting_bool("lava_replacement", "everywhere", true),
+            in_kuudra: st.config.setting_bool("lava_replacement", "in_kuudra", false),
+            in_dungeons: st.config.setting_bool("lava_replacement", "in_dungeons", false),
+            in_crimson: st.config.setting_bool("lava_replacement", "in_crimson", false),
+        };
+        let want_lava = lava_replacement::should_replace(&lava_cfg, st.location.current_area);
+        let lava_choice = st.config.setting_choice(
+            "lava_replacement",
+            "lava_color",
+            lava_replacement::LAVA_COLOR_OPTIONS.len(),
+            0,
+        );
+        let lava_opacity = st
+            .config
+            .setting_number("lava_replacement", "lava_opacity", 0.1, 1.0, 1.0);
+        let lava_argb = lava_replacement::lava_color_argb(lava_choice, lava_opacity);
+        let clear_lava_fog =
+            lava_en && st.config.setting_bool("lava_replacement", "clear_lava_fog", true);
+        let clear_water_fog =
+            lava_en && st.config.setting_bool("lava_replacement", "clear_water_fog", false);
+        let w_recolor =
+            lava_en && st.config.setting_bool("lava_replacement", "water_recolor", false);
+        let w_choice = st.config.setting_choice(
+            "lava_replacement",
+            "water_color",
+            lava_replacement::WATER_COLOR_OPTIONS.len(),
+            1,
+        );
+        let water_packed = if w_recolor {
+            lava_replacement::water_color_rgb(w_choice).map_or(0, |rgb| 0xFF00_0000 | rgb)
+        } else {
+            0
+        };
+        let prev_tint = self.lava_tint_argb.swap(lava_argb, Ordering::AcqRel);
+        let tint_changed = prev_tint != 0 && prev_tint != lava_argb;
+        let prev_lava = self.lava_active.load(Ordering::Acquire);
+        let pulse = if !want_lava || (advance_lava_pulse && st.lava_remesh_pulse) {
+            st.lava_remesh_pulse = false;
+            false
+        } else if st.lava_remesh_pulse {
+            true
+        } else if tint_changed && prev_lava {
+            st.lava_remesh_pulse = true;
+            true
+        } else {
+            false
+        };
+        self.lava_clear_fog.store(clear_lava_fog, Ordering::Release);
+        self.water_clear_fog
+            .store(clear_water_fog, Ordering::Release);
+        let water_changed = self.water_tint_packed.swap(water_packed, Ordering::AcqRel) != water_packed;
+        let effective_lava = want_lava && !pulse;
+        let lava_vis_changed =
+            self.lava_active.swap(effective_lava, Ordering::AcqRel) != effective_lava;
+
+        let vm_cfg = if st.config.module_enabled("viewmodel", false) {
+            ViewmodelConfig {
+                enabled: true,
+                offset_x: st.config.setting_number("viewmodel", "offset_x", -1.5, 1.5, 0.0),
+                offset_y: st.config.setting_number("viewmodel", "offset_y", -1.5, 1.5, 0.0),
+                offset_z: st.config.setting_number("viewmodel", "offset_z", -1.5, 1.5, 0.0),
+                rot_pitch: st
+                    .config
+                    .setting_number("viewmodel", "rot_pitch", -180.0, 180.0, 0.0),
+                rot_yaw: st
+                    .config
+                    .setting_number("viewmodel", "rot_yaw", -180.0, 180.0, 0.0),
+                rot_roll: st
+                    .config
+                    .setting_number("viewmodel", "rot_roll", -180.0, 180.0, 0.0),
+                scale: st.config.setting_number("viewmodel", "scale", 0.2, 2.0, 1.0),
+                mirror_offhand: st
+                    .config
+                    .setting_bool("viewmodel", "mirror_offhand", true),
+                affect_empty_hand: st
+                    .config
+                    .setting_bool("viewmodel", "affect_empty_hand", true),
+                anchor_pivot: st
+                    .config
+                    .setting_bool("viewmodel", "anchor_pivot", true),
+                no_equip_bob: st
+                    .config
+                    .setting_bool("viewmodel", "no_equip_bob", false),
+                swing_style: st.config.setting_choice(
+                    "viewmodel",
+                    "swing_style",
+                    viewmodel::SWING_STYLES.len(),
+                    0,
+                ),
+                swing_scale: st
+                    .config
+                    .setting_number("viewmodel", "swing_scale", 0.0, 2.0, 1.0),
+                item_alpha: st
+                    .config
+                    .setting_number("viewmodel", "item_alpha", 0.1, 1.0, 1.0),
+                hide_offhand: st
+                    .config
+                    .setting_bool("viewmodel", "hide_offhand", false),
+                no_reequip_nbt: st
+                    .config
+                    .setting_bool("viewmodel", "no_reequip_nbt", true),
+                no_reequip_all: st
+                    .config
+                    .setting_bool("viewmodel", "no_reequip_all", false),
+                custom_hand_fov: st
+                    .config
+                    .setting_bool("viewmodel", "custom_hand_fov", false),
+                hand_fov: st
+                    .config
+                    .setting_number("viewmodel", "hand_fov", 30.0, 120.0, 70.0),
+            }
+        } else {
+            ViewmodelConfig::default()
+        };
+        self.viewmodel_active.store(vm_cfg.enabled, Ordering::Release);
+        *self.viewmodel_cfg.lock().unwrap_or_else(|e| e.into_inner()) = vm_cfg;
+
+        let cam_cfg = if st.config.module_enabled("camera_tweaks", false) {
+            CameraTweaksConfig {
+                enabled: true,
+                no_selfie: st.config.setting_bool("camera_tweaks", "no_selfie", true),
+                no_hurt_cam: st.config.setting_bool("camera_tweaks", "no_hurt_cam", true),
+                hurt_cam_scale: st.config.setting_number(
+                    "camera_tweaks",
+                    "hurt_cam_scale",
+                    0.0,
+                    1.0,
+                    0.0,
+                ),
+                old_straight_roll: st
+                    .config
+                    .setting_bool("camera_tweaks", "old_straight_roll", false),
+                custom_distance: st
+                    .config
+                    .setting_bool("camera_tweaks", "custom_distance", false),
+                third_person_distance: st.config.setting_number(
+                    "camera_tweaks",
+                    "third_person_distance",
+                    1.5,
+                    12.0,
+                    4.0,
+                ),
+                riding_camera_fix: st
+                    .config
+                    .setting_bool("camera_tweaks", "riding_camera_fix", true),
+            }
+        } else {
+            CameraTweaksConfig::default()
+        };
+        self.camera_tweaks_active
+            .store(cam_cfg.enabled, Ordering::Release);
+        *self
+            .camera_tweaks_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = cam_cfg;
+
+        let td_cfg = if st.config.module_enabled("time_dark_mode", false) {
+            TimeDarkConfig {
+                enabled: true,
+                time_preset: st.config.setting_choice(
+                    "time_dark_mode",
+                    "time_preset",
+                    time_dark_mode::TIME_PRESETS.len(),
+                    0,
+                ),
+                custom_time: st.config.setting_number(
+                    "time_dark_mode",
+                    "custom_time",
+                    0.0,
+                    24_000.0,
+                    6_000.0,
+                ),
+                clear_weather: st
+                    .config
+                    .setting_bool("time_dark_mode", "clear_weather", false),
+                dark_world_tint: st
+                    .config
+                    .setting_bool("time_dark_mode", "dark_world_tint", false),
+                dark_world_opacity: st.config.setting_number(
+                    "time_dark_mode",
+                    "dark_world_opacity",
+                    0.0,
+                    0.65,
+                    0.25,
+                ),
+                custom_gui_backdrop: st
+                    .config
+                    .setting_bool("time_dark_mode", "custom_gui_backdrop", false),
+                gui_backdrop_opacity: st.config.setting_number(
+                    "time_dark_mode",
+                    "gui_backdrop_opacity",
+                    0.0,
+                    0.95,
+                    0.75,
+                ),
+            }
+        } else {
+            TimeDarkConfig::default()
+        };
+        let dt_opt = time_dark_mode::resolve_day_time(&td_cfg);
+        let sky_active = dt_opt.is_some() || (td_cfg.enabled && td_cfg.clear_weather);
+        self.time_dark_day_time
+            .store(dt_opt.unwrap_or(-1), Ordering::Release);
+        self.time_dark_clear_weather
+            .store(td_cfg.enabled && td_cfg.clear_weather, Ordering::Release);
+        self.time_dark_sky_active
+            .store(sky_active, Ordering::Release);
+        self.time_dark_world_argb.store(
+            time_dark_mode::world_tint_argb(&td_cfg).unwrap_or(0),
+            Ordering::Release,
+        );
+        let gui_argb_opt = time_dark_mode::gui_backdrop_argb(&td_cfg);
+        self.time_dark_gui_argb
+            .store(gui_argb_opt.unwrap_or(0), Ordering::Release);
+        self.time_dark_gui_active
+            .store(gui_argb_opt.is_some(), Ordering::Release);
+
+        let bo_cfg = if st.config.module_enabled("block_overlay", false) {
+            BlockOverlayConfig {
+                enabled: true,
+                style: st.config.setting_choice(
+                    "block_overlay",
+                    "style",
+                    block_overlay::BLOCK_OVERLAY_STYLES.len(),
+                    2,
+                ),
+                color: st.config.setting_choice(
+                    "block_overlay",
+                    "color",
+                    block_overlay::BLOCK_OVERLAY_COLORS.len(),
+                    1,
+                ),
+                line_width: st
+                    .config
+                    .setting_number("block_overlay", "line_width", 1.0, 6.0, 2.5),
+                outline_opacity: st.config.setting_number(
+                    "block_overlay",
+                    "outline_opacity",
+                    0.1,
+                    1.0,
+                    0.9,
+                ),
+                fill_opacity: st.config.setting_number(
+                    "block_overlay",
+                    "fill_opacity",
+                    0.05,
+                    0.6,
+                    0.25,
+                ),
+            }
+        } else {
+            BlockOverlayConfig::default()
+        };
+        self.block_overlay_active
+            .store(bo_cfg.enabled, Ordering::Release);
+        *self
+            .block_overlay_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = bo_cfg;
+
+        let di_cfg = if st.config.module_enabled("dropped_items", false) {
+            DroppedItemsConfig {
+                enabled: true,
+                scale: st
+                    .config
+                    .setting_number("dropped_items", "scale", 0.5, 2.5, 1.0),
+                highlight: st.config.setting_bool("dropped_items", "highlight", true),
+                rarity_color: st
+                    .config
+                    .setting_bool("dropped_items", "rarity_color", true),
+                box_opacity: st.config.setting_number(
+                    "dropped_items",
+                    "box_opacity",
+                    0.1,
+                    1.0,
+                    0.85,
+                ),
+                fill_box: st.config.setting_bool("dropped_items", "fill_box", false),
+                max_distance: st.config.setting_number(
+                    "dropped_items",
+                    "max_distance",
+                    4.0,
+                    48.0,
+                    24.0,
+                ),
+            }
+        } else {
+            DroppedItemsConfig::default()
+        };
+        self.dropped_items_active
+            .store(di_cfg.enabled, Ordering::Release);
+        *self
+            .dropped_items_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = di_cfg;
+
+        if local_id != 0 {
+            self.local_player_entity_id
+                .store(local_id, Ordering::Release);
+        }
+        let pv_cfg = if st.config.module_enabled("player_visuals", false) {
+            PlayerVisualsConfig {
+                enabled: true,
+                hide_other_players: st
+                    .config
+                    .setting_bool("player_visuals", "hide_other_players", false),
+                hide_near_only: st
+                    .config
+                    .setting_bool("player_visuals", "hide_near_only", false),
+                hide_near_distance: st.config.setting_number(
+                    "player_visuals",
+                    "hide_near_distance",
+                    1.0,
+                    16.0,
+                    4.0,
+                ),
+                keep_party_members: st
+                    .config
+                    .setting_bool("player_visuals", "keep_party_members", true),
+                player_opacity: st.config.setting_number(
+                    "player_visuals",
+                    "player_opacity",
+                    0.1,
+                    1.0,
+                    1.0,
+                ),
+                opacity_affects_self: st
+                    .config
+                    .setting_bool("player_visuals", "opacity_affects_self", false),
+                player_scale: st.config.setting_number(
+                    "player_visuals",
+                    "player_scale",
+                    0.3,
+                    2.0,
+                    1.0,
+                ),
+                scale_self: st
+                    .config
+                    .setting_bool("player_visuals", "scale_self", false),
+                scale_others: st
+                    .config
+                    .setting_bool("player_visuals", "scale_others", true),
+                hide_other_armor: st
+                    .config
+                    .setting_bool("player_visuals", "hide_other_armor", false),
+            }
+        } else {
+            PlayerVisualsConfig::default()
+        };
+        let pv_scale_on = pv_cfg.enabled
+            && (player_visuals::clamped_scale(&pv_cfg) - 1.0).abs() > 0.01
+            && (pv_cfg.scale_self || pv_cfg.scale_others);
+        self.player_visuals_active
+            .store(pv_cfg.enabled, Ordering::Release);
+        self.player_scale_active
+            .store(pv_scale_on, Ordering::Release);
+        *self
+            .player_visuals_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = pv_cfg;
+
+        let nh_cfg = if st.config.module_enabled("nametag_hider", false) {
+            NametagHiderConfig {
+                enabled: true,
+                hide_damage_numbers: st
+                    .config
+                    .setting_bool("nametag_hider", "hide_damage_numbers", true),
+                hide_mob_nametags: st
+                    .config
+                    .setting_bool("nametag_hider", "hide_mob_nametags", false),
+                hide_all_armor_stands: st
+                    .config
+                    .setting_bool("nametag_hider", "hide_all_armor_stands", false),
+                keep_starred_mobs: st
+                    .config
+                    .setting_bool("nametag_hider", "keep_starred_mobs", true),
+                keep_npc_tags: st
+                    .config
+                    .setting_bool("nametag_hider", "keep_npc_tags", true),
+                hide_player_nametags: st
+                    .config
+                    .setting_bool("nametag_hider", "hide_player_nametags", false),
+            }
+        } else {
+            NametagHiderConfig::default()
+        };
+        self.nametag_hider_active
+            .store(nh_cfg.enabled, Ordering::Release);
+        *self
+            .nametag_hider_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = nh_cfg;
+
+        let (rh_p, rh_o, rh_e) = if st.config.module_enabled("render_hiders", false) {
+            let p = render_hiders::particle_mask_from_flags(render_hiders::ParticleFlags {
+                explosions: st
+                    .config
+                    .setting_bool("render_hiders", "hide_explosions", false),
+                damage_hearts: st.config.setting_bool(
+                    "render_hiders",
+                    "hide_damage_particles",
+                    false,
+                ),
+                potion_swirls: st.config.setting_bool(
+                    "render_hiders",
+                    "hide_potion_particles",
+                    false,
+                ),
+                crits: st
+                    .config
+                    .setting_bool("render_hiders", "hide_crit_particles", false),
+                fire_smoke: st
+                    .config
+                    .setting_bool("render_hiders", "hide_fire_smoke", false),
+                fireworks: st.config.setting_bool(
+                    "render_hiders",
+                    "hide_firework_particles",
+                    false,
+                ),
+            });
+            let o = render_hiders::overlay_mask_from_flags(render_hiders::OverlayFlags {
+                fire: st
+                    .config
+                    .setting_bool("render_hiders", "hide_fire_overlay", false),
+                water: st
+                    .config
+                    .setting_bool("render_hiders", "hide_water_overlay", false),
+                block: st
+                    .config
+                    .setting_bool("render_hiders", "hide_block_overlay", false),
+                vignette: st
+                    .config
+                    .setting_bool("render_hiders", "hide_vignette", false),
+                pumpkin: st
+                    .config
+                    .setting_bool("render_hiders", "hide_pumpkin_blur", false),
+                portal: st
+                    .config
+                    .setting_bool("render_hiders", "hide_portal_overlay", false),
+                boss_bar: st
+                    .config
+                    .setting_bool("render_hiders", "hide_boss_bars", false),
+                weather: st
+                    .config
+                    .setting_bool("render_hiders", "hide_weather", false),
+                entity_fire: st
+                    .config
+                    .setting_bool("render_hiders", "hide_entity_fire", false),
+                nausea: st
+                    .config
+                    .setting_bool("render_hiders", "hide_nausea", false),
+                darkness: st
+                    .config
+                    .setting_bool("render_hiders", "hide_darkness", false),
+            });
+            let e = render_hiders::entity_mask_from_flags(render_hiders::EntityFlags {
+                falling_blocks: st.config.setting_bool(
+                    "render_hiders",
+                    "hide_falling_blocks",
+                    false,
+                ),
+                lightning: st
+                    .config
+                    .setting_bool("render_hiders", "hide_lightning", false),
+                arrows: st
+                    .config
+                    .setting_bool("render_hiders", "hide_arrows", false),
+                fireworks: st.config.setting_bool(
+                    "render_hiders",
+                    "hide_firework_rockets",
+                    false,
+                ),
+                xp_orbs: st
+                    .config
+                    .setting_bool("render_hiders", "hide_xp_orbs", false),
+            });
+            (p, o, e)
+        } else {
+            (0, 0, 0)
+        };
+        self.render_hiders_particles.store(rh_p, Ordering::Release);
+        self.render_hiders_overlays.store(rh_o, Ordering::Release);
+        self.render_hiders_entities.store(rh_e, Ordering::Release);
+
+        let hh_cfg = if st.config.module_enabled("hud_hiders", false) {
+            HudHidersConfig {
+                enabled: true,
+                hide_armor_bar: st
+                    .config
+                    .setting_bool("hud_hiders", "hide_armor_bar", true),
+                hide_offhand_slot: st
+                    .config
+                    .setting_bool("hud_hiders", "hide_offhand_slot", false),
+                hide_food_bar: st
+                    .config
+                    .setting_bool("hud_hiders", "hide_food_bar", false),
+                hide_health_bar: st
+                    .config
+                    .setting_bool("hud_hiders", "hide_health_bar", false),
+                hide_air_bar: st
+                    .config
+                    .setting_bool("hud_hiders", "hide_air_bar", false),
+            }
+        } else {
+            HudHidersConfig::default()
+        };
+        let hh_status = hh_cfg.enabled
+            && (hh_cfg.hide_armor_bar
+                || hh_cfg.hide_food_bar
+                || hh_cfg.hide_health_bar
+                || hh_cfg.hide_air_bar);
+        let hh_offhand = hh_cfg.enabled && hh_cfg.hide_offhand_slot;
+        self.hud_hiders_status_active
+            .store(hh_status, Ordering::Release);
+        self.hud_hiders_offhand_active
+            .store(hh_offhand, Ordering::Release);
+        *self
+            .hud_hiders_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hh_cfg;
+
+        let ls_cfg = if st.config.module_enabled("loading_screen", false) {
+            LoadingScreenConfig {
+                enabled: true,
+                style: st.config.setting_choice(
+                    "loading_screen",
+                    "style",
+                    loading_screen::LOADING_STYLE_OPTIONS.len(),
+                    0,
+                ),
+                hide_progress_bar: st
+                    .config
+                    .setting_bool("loading_screen", "hide_progress_bar", true),
+            }
+        } else {
+            LoadingScreenConfig::default()
+        };
+        self.loading_screen_active
+            .store(ls_cfg.enabled, Ordering::Release);
+        *self
+            .loading_screen_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = ls_cfg;
+
+        let ah_cfg = if st.config.module_enabled("arrow_hitboxes", false) {
+            ArrowHitboxesConfig {
+                enabled: true,
+                color: st.config.setting_choice(
+                    "arrow_hitboxes",
+                    "color",
+                    arrow_hitboxes::ARROW_COLOR_OPTIONS.len(),
+                    2,
+                ),
+                opacity: st.config.setting_number(
+                    "arrow_hitboxes",
+                    "opacity",
+                    0.1,
+                    1.0,
+                    0.9,
+                ),
+                line_width: st.config.setting_number(
+                    "arrow_hitboxes",
+                    "line_width",
+                    1.0,
+                    5.0,
+                    2.0,
+                ),
+                filled: st.config.setting_bool("arrow_hitboxes", "filled", false),
+                max_distance: st.config.setting_number(
+                    "arrow_hitboxes",
+                    "max_distance",
+                    8.0,
+                    96.0,
+                    48.0,
+                ),
+            }
+        } else {
+            ArrowHitboxesConfig::default()
+        };
+        self.arrow_hitboxes_active
+            .store(ah_cfg.enabled, Ordering::Release);
+        *self
+            .arrow_hitboxes_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = ah_cfg;
+
+        let (sm_on, sm_live) = if st.config.module_enabled("sound_manager", false) {
+            let presets = SoundManagerPresetFlags {
+                mute_explosions: st.config.setting_bool(
+                    "sound_manager",
+                    "mute_explosions",
+                    false,
+                ),
+                mute_enderman: st
+                    .config
+                    .setting_bool("sound_manager", "mute_enderman", false),
+                mute_wither: st
+                    .config
+                    .setting_bool("sound_manager", "mute_wither", false),
+                mute_ghast_blaze: st.config.setting_bool(
+                    "sound_manager",
+                    "mute_ghast_blaze",
+                    false,
+                ),
+                mute_thunder: st
+                    .config
+                    .setting_bool("sound_manager", "mute_thunder", false),
+                mute_hurt: st
+                    .config
+                    .setting_bool("sound_manager", "mute_hurt", false),
+                arrow_replace: st.config.setting_choice(
+                    "sound_manager",
+                    "arrow_replace",
+                    sound_manager::ARROW_REPLACE_OPTIONS.len(),
+                    0,
+                ),
+                hype_replace: st.config.setting_choice(
+                    "sound_manager",
+                    "hype_replace",
+                    sound_manager::HYPE_REPLACE_OPTIONS.len(),
+                    0,
+                ),
+                log_sounds: st.sound_manager.log_sounds
+                    || st
+                        .config
+                        .setting_bool("sound_manager", "log_sounds", false),
+            };
+            (
+                true,
+                SoundManagerLive {
+                    presets,
+                    rules: st.sound_manager.rules.clone(),
+                },
+            )
+        } else {
+            (false, SoundManagerLive::default())
+        };
+        self.sound_manager_active.store(sm_on, Ordering::Release);
+        *self
+            .sound_manager_live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = sm_live;
+
+        let ew_cfg = if st.config.module_enabled("etherwarp_aim", false) {
+            EtherwarpConfig {
+                enabled: true,
+                only_sneaking: st
+                    .config
+                    .setting_bool("etherwarp_aim", "only_sneaking", true),
+                show_fail: st.config.setting_bool("etherwarp_aim", "show_fail", true),
+                render_style: st.config.setting_choice(
+                    "etherwarp_aim",
+                    "render_style",
+                    etherwarp_aim::ETHERWARP_STYLES.len(),
+                    0,
+                ),
+                valid_color: st.config.setting_choice(
+                    "etherwarp_aim",
+                    "valid_color",
+                    etherwarp_aim::ETHERWARP_VALID_COLORS.len(),
+                    0,
+                ),
+                invalid_color: st.config.setting_choice(
+                    "etherwarp_aim",
+                    "invalid_color",
+                    etherwarp_aim::ETHERWARP_INVALID_COLORS.len(),
+                    0,
+                ),
+                fill_opacity: st.config.setting_number(
+                    "etherwarp_aim",
+                    "fill_opacity",
+                    0.05,
+                    0.8,
+                    0.25,
+                ),
+                outline_opacity: st.config.setting_number(
+                    "etherwarp_aim",
+                    "outline_opacity",
+                    0.1,
+                    1.0,
+                    0.9,
+                ),
+                line_width: st.config.setting_number(
+                    "etherwarp_aim",
+                    "line_width",
+                    1.0,
+                    6.0,
+                    2.5,
+                ),
+                hud_dot: st.config.setting_bool("etherwarp_aim", "hud_dot", false),
+                dot_size: st
+                    .config
+                    .setting_number("etherwarp_aim", "dot_size", 2.0, 12.0, 4.0),
+                sound_mode: st.config.setting_choice(
+                    "etherwarp_aim",
+                    "sound_mode",
+                    etherwarp_aim::ETHERWARP_SOUND_OPTIONS.len(),
+                    0,
+                ),
+                sound_volume: st.config.setting_number(
+                    "etherwarp_aim",
+                    "sound_volume",
+                    0.0,
+                    2.0,
+                    1.0,
+                ),
+                sound_pitch: st.config.setting_number(
+                    "etherwarp_aim",
+                    "sound_pitch",
+                    0.5,
+                    2.0,
+                    1.0,
+                ),
+            }
+        } else {
+            EtherwarpConfig::default()
+        };
+        let ew_sound_on = ew_cfg.enabled && ew_cfg.sound_mode != 0;
+        self.etherwarp_active
+            .store(ew_cfg.enabled, Ordering::Release);
+        self.etherwarp_sound_active
+            .store(ew_sound_on, Ordering::Release);
+        *self
+            .etherwarp_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = ew_cfg;
+        if !ew_cfg.enabled {
+            *self
+                .etherwarp_frame_hit
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+        }
+
+        self.section11_synced_once.store(true, Ordering::Release);
+        (water_changed, lava_vis_changed)
+    }
+
+    fn draw_etherwarp_hit(
+        draw: &mut dyn WorldDrawContext,
+        cfg: &EtherwarpConfig,
+        hit: EtherwarpHit,
+        now_ms: u64,
+    ) {
+        if !hit.valid && !cfg.show_fail {
+            return;
+        }
+        let rgb = if hit.valid {
+            etherwarp_aim::resolve_valid_rgb(cfg.valid_color, now_ms as i64)
+        } else {
+            etherwarp_aim::resolve_invalid_rgb(cfg.invalid_color)
+        };
+        let aabb = Aabb::from_block(hit.pos).inflate(0.002);
+        if cfg.render_style == 0 || cfg.render_style == 2 {
+            let fill_argb = etherwarp_aim::pack_argb(rgb, cfg.fill_opacity);
+            let _ = render3d::draw_filled_box(draw, aabb, fill_argb, WorldDepth::Tested);
+        }
+        if cfg.render_style == 0 || cfg.render_style == 1 {
+            let line_argb = etherwarp_aim::pack_argb(rgb, cfg.outline_opacity);
+            let width = cfg.line_width.clamp(1.0, 6.0) as f32;
+            let _ = render3d::draw_wireframe_box(draw, aabb, line_argb, width, WorldDepth::Tested);
+        }
+    }
+
+    fn update_and_draw_etherwarp_overlay(
+        &self,
+        host: &dyn ClientHost,
+        draw: &mut dyn WorldDrawContext,
+        cam: Option<&mod_api::Camera>,
+        now_ms: u64,
+    ) {
+        if !self.etherwarp_active.load(Ordering::Acquire) {
+            return;
+        }
+        let cfg = *self
+            .etherwarp_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some((range, is_conduit)) = host
+            .local_held_stack(Hand::Main)
+            .and_then(|s| etherwarp_item_info(&s))
+        else {
+            *self
+                .etherwarp_frame_hit
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        };
+        let Some(player) = host.local_player() else {
+            *self
+                .etherwarp_frame_hit
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        };
+        let ent = player.entity();
+        let sneaking = ent.is_shift_key_down(host).unwrap_or(false);
+        if !etherwarp_aim::should_show_overlay(&cfg, is_conduit, sneaking) {
+            *self
+                .etherwarp_frame_hit
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        }
+        let (Some(pos), Some(rot), Some(level)) = (
+            ent.position(host),
+            ent.rotation(host),
+            host.client_session().client_level(),
+        ) else {
+            *self
+                .etherwarp_frame_hit
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        };
+        let prev_pos = ent.previous_position(host).unwrap_or(pos);
+        let prev_rot = ent.previous_rotation(host).unwrap_or(rot);
+        let partial = cam.map_or(1.0, |c| c.partial_tick);
+        let (ipos, iyaw, ipitch) =
+            etherwarp_aim::interpolate_pose(prev_pos, pos, prev_rot, rot, partial);
+        let eye = [
+            ipos[0],
+            ipos[1] + etherwarp_aim::resolve_eye_height(is_conduit, sneaking),
+            ipos[2],
+        ];
+        let hit = etherwarp_aim::raycast_etherwarp(eye, iyaw, ipitch, range, |p| {
+            let Some(bk) = level.block(host, p) else {
+                return BlockFlags {
+                    passable: true,
+                    obstructs: false,
+                    stand_offset: 1,
+                };
+            };
+            let id = bk.id(host);
+            let cols = host.block_collision(p);
+            etherwarp_aim::classify_block(&id, &cols)
+        });
+        *self
+            .etherwarp_frame_hit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hit;
+        if let Some(h) = hit {
+            Self::draw_etherwarp_hit(draw, &cfg, h, now_ms);
+        }
+    }
+
+    fn sync_section11_and_queue_refresh(&self, st: &mut RuntimeState, local_id: u32) {
+        let (water_changed, lava_vis_changed) =
+            self.sync_section11_caches_from_state(st, local_id, false);
+        if water_changed {
+            self.water_refresh_pending.store(true, Ordering::Release);
+        }
+        if lava_vis_changed {
+            self.lava_refresh_pending.store(true, Ordering::Release);
+        }
+    }
+
+    fn draw_section11_world_overlays(
+        &self,
+        draw: &mut dyn WorldDrawContext,
+        cam_pos: Option<[f64; 3]>,
+        now_ms: u64,
+    ) {
+        if self.block_overlay_active.load(Ordering::Acquire) {
+            let cur_frame = self.frame_counter.load(Ordering::Acquire);
+            let boxes_opt = {
+                let target = self
+                    .block_overlay_target
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                target
+                    .as_ref()
+                    .filter(|t| cur_frame.saturating_sub(t.seen_frame) <= 1)
+                    .map(|t| t.boxes.clone())
+            };
+            if let Some(boxes) = boxes_opt {
+                let cfg = *self
+                    .block_overlay_cfg
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let rgb = block_overlay::resolve_color_rgb(cfg.color, now_ms as i64);
+                let fill_argb = block_overlay::pack_argb(rgb, cfg.fill_opacity);
+                let line_argb = block_overlay::pack_argb(rgb, cfg.outline_opacity);
+                let width = cfg.line_width.clamp(1.0, 6.0) as f32;
+                let draw_fill = cfg.style == 1 || cfg.style == 2;
+                let draw_line = cfg.style == 0 || cfg.style == 2;
+                for (min, max) in boxes {
+                    let aabb = Aabb::new(min, max);
+                    if draw_fill {
+                        let _ = render3d::draw_filled_box(
+                            draw,
+                            aabb,
+                            fill_argb,
+                            WorldDepth::Tested,
+                        );
+                    }
+                    if draw_line {
+                        let _ = render3d::draw_wireframe_box(
+                            draw,
+                            aabb,
+                            line_argb,
+                            width,
+                            WorldDepth::Tested,
+                        );
+                    }
+                }
+            }
+        }
+        if self.dropped_items_active.load(Ordering::Acquire) {
+            let cfg = *self
+                .dropped_items_cfg
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if cfg.highlight {
+                let cur_frame = self.frame_counter.load(Ordering::Acquire);
+                let entries = {
+                    let draws = self
+                        .dropped_item_draws
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if cur_frame.saturating_sub(draws.seen_frame) <= 1 {
+                        draws.entries.clone()
+                    } else {
+                        Vec::new()
+                    }
+                };
+                if !entries.is_empty() {
+                    let max_d2 = cfg.max_distance * cfg.max_distance;
+                    for (pos, rgb, scale) in entries {
+                        if let Some(cp) = cam_pos {
+                            let dx = pos[0] - cp[0];
+                            let dy = pos[1] - cp[1];
+                            let dz = pos[2] - cp[2];
+                            if dx * dx + dy * dy + dz * dz > max_d2 {
+                                continue;
+                            }
+                        }
+                        let (min, max) = dropped_items::dropped_item_aabb(pos, scale);
+                        let aabb = Aabb::new(min, max);
+                        if cfg.fill_box {
+                            let fill_argb =
+                                dropped_items::pack_argb(rgb, cfg.box_opacity * 0.35);
+                            let _ = render3d::draw_filled_box(
+                                draw,
+                                aabb,
+                                fill_argb,
+                                WorldDepth::Tested,
+                            );
+                        }
+                        let line_argb = dropped_items::pack_argb(rgb, cfg.box_opacity);
+                        let _ = render3d::draw_wireframe_box(
+                            draw,
+                            aabb,
+                            line_argb,
+                            2.0,
+                            WorldDepth::Tested,
+                        );
+                    }
+                }
+            }
+        }
+        if self.arrow_hitboxes_active.load(Ordering::Acquire) {
+            let cur_frame = self.frame_counter.load(Ordering::Acquire);
+            let positions = {
+                let arrows = self
+                    .arrow_frame_positions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if cur_frame.saturating_sub(arrows.seen_frame) <= 1 {
+                    arrows.positions.clone()
+                } else {
+                    Vec::new()
+                }
+            };
+            if !positions.is_empty() {
+                let cfg = *self
+                    .arrow_hitboxes_cfg
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let max_d2 = cfg.max_distance * cfg.max_distance;
+                let line_argb = arrow_hitboxes::arrow_color_argb(cfg.color, cfg.opacity);
+                let fill_argb = arrow_hitboxes::arrow_color_argb(cfg.color, cfg.opacity * 0.3);
+                let width = cfg.line_width.clamp(1.0, 5.0) as f32;
+                for pos in positions {
+                    if let Some(cp) = cam_pos {
+                        let dx = pos[0] - cp[0];
+                        let dy = pos[1] - cp[1];
+                        let dz = pos[2] - cp[2];
+                        if dx * dx + dy * dy + dz * dz > max_d2 {
+                            continue;
+                        }
+                    }
+                    let (min, max) = arrow_hitboxes::arrow_aabb(pos);
+                    let aabb = Aabb::new(min, max);
+                    if cfg.filled {
+                        let _ = render3d::draw_filled_box(
+                            draw,
+                            aabb,
+                            fill_argb,
+                            WorldDepth::Tested,
+                        );
+                    }
+                    let _ = render3d::draw_wireframe_box(
+                        draw,
+                        aabb,
+                        line_argb,
+                        width,
+                        WorldDepth::Tested,
+                    );
+                }
+            }
+        }
+    }
+
+    fn draw_custom_hand(
+        draw: &mut dyn BlockEntityDrawContext,
+        pose: &viewmodel::CustomHandPose,
+        stack: &ItemStack,
+        is_offhand: bool,
+        seed: i32,
+    ) -> bool {
+        draw.push();
+        draw.translate(pose.outer_translation);
+        if pose.outer_rotation[0] != 0.0 {
+            draw.rotate_about([1.0, 0.0, 0.0], pose.outer_rotation[0], [0.0; 3]);
+        }
+        if pose.outer_rotation[1] != 0.0 {
+            draw.rotate_about([0.0, 1.0, 0.0], pose.outer_rotation[1], [0.0; 3]);
+        }
+        if pose.outer_rotation[2] != 0.0 {
+            draw.rotate_about([0.0, 0.0, 1.0], pose.outer_rotation[2], [0.0; 3]);
+        }
+        if (pose.outer_scale - 1.0).abs() > 1e-5 {
+            draw.scale([pose.outer_scale, pose.outer_scale, pose.outer_scale]);
+        }
+        draw.translate(pose.anchor);
+        draw.translate(pose.swing_translation);
+        if pose.swing_rot_y_first != 0.0 {
+            draw.rotate_about([0.0, 1.0, 0.0], pose.swing_rot_y_first, [0.0; 3]);
+        }
+        if pose.swing_rot_z != 0.0 {
+            draw.rotate_about([0.0, 0.0, 1.0], pose.swing_rot_z, [0.0; 3]);
+        }
+        if pose.swing_rot_x != 0.0 {
+            draw.rotate_about([1.0, 0.0, 0.0], pose.swing_rot_x, [0.0; 3]);
+        }
+        if pose.swing_rot_y_last != 0.0 {
+            draw.rotate_about([0.0, 1.0, 0.0], pose.swing_rot_y_last, [0.0; 3]);
+        }
+        let display = if is_offhand {
+            ItemDisplayContext::FirstPersonLeftHand
+        } else {
+            ItemDisplayContext::FirstPersonRightHand
+        };
+        let ok = draw.item_tinted(stack, display, None, seed, pose.argb);
+        draw.pop();
+        ok
+    }
+
+    fn draw_hotbar_without_offhand(
+        draw: &mut dyn DrawContext,
+        inv: &[Option<ItemStack>],
+        selected: usize,
+    ) {
+        let [wf, hf] = draw.size();
+        let layout = hud_hiders::build_hotbar_without_offhand(
+            wf.round() as i32,
+            hf.round() as i32,
+            selected,
+        );
+        let draws = [
+            GuiDraw::Sprite {
+                sprite: Cow::Borrowed(layout.bar.sprite),
+                x: layout.bar.x,
+                y: layout.bar.y,
+                w: layout.bar.w,
+                h: layout.bar.h,
+                region: None,
+                color: 0xFFFF_FFFF,
+                blend: Blend::Textured,
+            },
+            GuiDraw::Sprite {
+                sprite: Cow::Borrowed(layout.selection.sprite),
+                x: layout.selection.x,
+                y: layout.selection.y,
+                w: layout.selection.w,
+                h: layout.selection.h,
+                region: None,
+                color: 0xFFFF_FFFF,
+                blend: Blend::Textured,
+            },
+        ];
+        let _ = draw.gui_paint(&draws);
+        for (i, &(ix, iy)) in layout.item_slots.iter().enumerate() {
+            if let Some(Some(stack)) = inv.get(i) {
+                let _ = draw.item_stack(stack, [ix as f32, iy as f32], 16.0);
+                let count = stack.count();
+                if count > 1 {
+                    let label = count.to_string();
+                    let w = draw.text_width(&label);
+                    draw.text(
+                        &label,
+                        [ix as f32 + 17.0 - w, iy as f32 + 9.0],
+                        0xFFFF_FFFF,
+                        true,
+                    );
+                }
+            }
+        }
     }
 
     fn clear_kuudra_qol_flags(&self) {
@@ -1186,11 +2695,79 @@ impl Feet {
         self.kuudra_qol_in_kuudra.store(false, Ordering::Release);
         self.kuudra_qol_hide_boss_bar.store(false, Ordering::Release);
         self.kuudra_qol_hide_title.store(false, Ordering::Release);
+        self.kuudra_supplies_hide_title.store(false, Ordering::Release);
         self.kuudra_qol_hide_explosions.store(false, Ordering::Release);
         self.kuudra_qol_hide_stands.store(false, Ordering::Release);
+        self.kuudra_hide_supply_stands.store(false, Ordering::Release);
+        self.kuudra_hidden_supply_stand_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.kuudra_useless_stand_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.pending_pearl_ready_sound.store(false, Ordering::Release);
         self.kuudra_qol_block_jump.store(false, Ordering::Release);
         self.protect_item_en.store(false, Ordering::Release);
         self.slot_locking_en.store(false, Ordering::Release);
+    }
+
+    fn apply_render_name_tag(&self, now_ms: u64, event: &mut RenderNameTagEvent<'_>) {
+        if self.kuudra_hide_supply_stands.load(Ordering::Acquire)
+            && event.kind == "minecraft:armor_stand"
+            && self
+                .kuudra_hidden_supply_stand_ids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&event.entity_id)
+        {
+            event.visible = false;
+            return;
+        }
+        if self.kuudra_qol_hide_stands.load(Ordering::Acquire)
+            && event.kind == "minecraft:armor_stand"
+            && (self
+                .kuudra_useless_stand_ids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&event.entity_id)
+                || qol::should_hide_armor_stand(true, event.text.as_deref()))
+        {
+            event.visible = false;
+            return;
+        }
+        if self.nametag_hider_active.load(Ordering::Acquire) {
+            let cfg = *self
+                .nametag_hider_cfg
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if nametag_hider::should_hide_nametag(&cfg, event.kind, event.text.as_deref()) {
+                event.visible = false;
+                return;
+            }
+        }
+        if !self.kuudra_build_active.load(Ordering::Acquire) {
+            return;
+        }
+        let st = self.lock_state();
+        if !st.config.module_enabled("kuudra_build", false)
+            || !st
+                .config
+                .setting_bool("kuudra_build", "fresh_timers", true)
+            || event.kind != "minecraft:player"
+        {
+            return;
+        }
+        if let Some((_, name)) = st
+            .kuudra_fresh_ids
+            .iter()
+            .find(|(id, _)| *id == event.entity_id)
+            && let Some(rem) = st.kuudra_build.is_player_fresh(name, now_ms)
+        {
+            *event.text = Some(format!("{name} §a[FRESH {rem:.1}s]"));
+            event.visible = true;
+        }
     }
 
     fn trigger_open_gui(&self, host: &mut dyn ClientHost) {
@@ -1457,9 +3034,13 @@ impl Feet {
             return Flow::Cancel;
         }
         let sb_id = skyblock_item_id(&stack).filter(|s| !s.trim().is_empty());
+        let wl_id = match sb_id.as_deref() {
+            Some("RUNE") | Some("UNIQUE_RUNE") => skyblock_rune_whitelist_key(&stack).or(sb_id),
+            _ => sb_id,
+        };
         let (play_pling, play_bass) = {
             let mut st = self.lock_state();
-            if let Some(id) = sb_id {
+            if let Some(id) = wl_id {
                 if let Some((norm, added)) = st.pack_disabler.toggle_whitelist(&id) {
                     st.pending_slot_lock_msg = Some(if added {
                         format!("Feet: PackDisabler whitelisted {norm}.")
@@ -1594,6 +3175,23 @@ impl Hooks for Feet {
         let _ = self
             .explosion_emitter_key
             .set(r.particle_key("minecraft:explosion_emitter"));
+        let _ = self.render_hider_keys.set(RenderHiderParticleKeys {
+            damage_indicator: r.particle_key("minecraft:damage_indicator"),
+            heart: r.particle_key("minecraft:heart"),
+            entity_effect: r.particle_key("minecraft:entity_effect"),
+            instant_effect: r.particle_key("minecraft:instant_effect"),
+            crit: r.particle_key("minecraft:crit"),
+            enchanted_hit: r.particle_key("minecraft:enchanted_hit"),
+            sweep_attack: r.particle_key("minecraft:sweep_attack"),
+            flame: r.particle_key("minecraft:flame"),
+            soul_fire_flame: r.particle_key("minecraft:soul_fire_flame"),
+            small_flame: r.particle_key("minecraft:small_flame"),
+            lava: r.particle_key("minecraft:lava"),
+            smoke: r.particle_key("minecraft:smoke"),
+            large_smoke: r.particle_key("minecraft:large_smoke"),
+            firework: r.particle_key("minecraft:firework"),
+            flash: r.particle_key("minecraft:flash"),
+        });
         let lava = r.block_key("minecraft:lava");
         let _ = self.lava_block_key.set(lava);
         r.block_part(
@@ -1612,7 +3210,302 @@ impl Hooks for Feet {
         event.renderers.register(Arc::new(LavaWaterSectionGeometry {
             lava_key: Arc::clone(&self.lava_block_key),
             active: Arc::clone(&self.lava_active),
+            tint_argb: Arc::clone(&self.lava_tint_argb),
         }));
+    }
+
+    fn biome_colors(&self, _host: &dyn ClientHost, event: &mut BiomeColorsEvent<'_>) {
+        let packed = self.water_tint_packed.load(Ordering::Acquire);
+        if packed != 0 {
+            event.colors.water = packed & 0x00FF_FFFF;
+        }
+    }
+
+    fn camera_submersion(&self, _host: &dyn ClientHost, event: &mut CameraSubmersionEvent<'_>) {
+        match *event.fog_type {
+            FogType::Lava if self.lava_clear_fog.load(Ordering::Acquire) => {
+                *event.fog_type = FogType::Atmospheric;
+            }
+            FogType::Water if self.water_clear_fog.load(Ordering::Acquire) => {
+                *event.fog_type = FogType::Atmospheric;
+            }
+            _ => {}
+        }
+    }
+
+    fn render_hand(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut RenderHandEvent<'_, '_>,
+    ) -> Flow {
+        if !self.viewmodel_active.load(Ordering::Acquire) {
+            return Flow::Continue;
+        }
+        let cfg = *self
+            .viewmodel_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let is_offhand = event.render.hand == Hand::Off;
+        if viewmodel::should_cancel_hand(&cfg, is_offhand) {
+            return Flow::Cancel;
+        }
+        if viewmodel::uses_custom_hand_draw(&cfg)
+            && let Some(stack) = event.render.stack
+            && let Some(pose) = viewmodel::compute_custom_hand_pose(
+                &cfg,
+                is_offhand,
+                event.render.equip,
+                event.render.swing,
+            )
+        {
+            let seed = event
+                .render
+                .player_entity_id
+                .wrapping_add(if is_offhand { 1 } else { 0 });
+            if Self::draw_custom_hand(event.draw, &pose, stack, is_offhand, seed) {
+                return Flow::Cancel;
+            }
+        }
+        if let Some((t, r, s)) = viewmodel::compute_hand_transform(
+            &cfg,
+            is_offhand,
+            event.render.stack.is_some(),
+            event.render.equip,
+        ) {
+            event.render.translation[0] += t[0];
+            event.render.translation[1] += t[1];
+            event.render.translation[2] += t[2];
+            event.render.rotation[0] += r[0];
+            event.render.rotation[1] += r[1];
+            event.render.rotation[2] += r[2];
+            event.render.scale *= s;
+        }
+        Flow::Continue
+    }
+
+    fn should_cause_reequip_animation_in_slot(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut ShouldCauseReequipAnimationInSlotEvent<'_>,
+    ) {
+        if !self.viewmodel_active.load(Ordering::Acquire) {
+            return;
+        }
+        let cfg = *self
+            .viewmodel_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if viewmodel::should_suppress_reequip(&cfg, event.slot_changed) {
+            event.reequip = false;
+        }
+    }
+
+    fn compute_hand_fov(&self, _host: &dyn ClientHost, event: &mut ComputeHandFovEvent) {
+        if !self.viewmodel_active.load(Ordering::Acquire) {
+            return;
+        }
+        let cfg = *self
+            .viewmodel_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(deg) = viewmodel::override_hand_fov(&cfg) {
+            event.degrees = deg;
+        }
+    }
+
+    fn camera_type_cycle(
+        &self,
+        _host: &mut dyn ClientHost,
+        event: &mut CameraTypeCycleEvent<'_>,
+    ) {
+        if !self.camera_tweaks_active.load(Ordering::Acquire) {
+            return;
+        }
+        let cfg = *self
+            .camera_tweaks_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if camera_tweaks::should_skip_front_perspective(
+            &cfg,
+            *event.next == CameraType::ThirdPersonFront,
+        ) {
+            *event.next = CameraType::FirstPerson;
+        }
+    }
+
+    fn hurt_camera(&self, _host: &dyn ClientHost, event: &mut HurtCameraEvent) -> Flow {
+        if !self.camera_tweaks_active.load(Ordering::Acquire) {
+            return Flow::Continue;
+        }
+        let cfg = *self
+            .camera_tweaks_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match camera_tweaks::evaluate_hurt_camera(&cfg, event.strength) {
+            HurtCamAction::Continue => Flow::Continue,
+            HurtCamAction::Cancel => Flow::Cancel,
+            HurtCamAction::Modify {
+                strength,
+                straight_roll,
+            } => {
+                event.strength = strength;
+                if straight_roll {
+                    event.hurt_dir = 0.0;
+                }
+                Flow::Continue
+            }
+        }
+    }
+
+    fn camera_distance(&self, _host: &dyn ClientHost, event: &mut CameraDistanceEvent<'_>) {
+        if !self.camera_tweaks_active.load(Ordering::Acquire) {
+            return;
+        }
+        let cfg = *self
+            .camera_tweaks_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let living_scale = event.entity.living.map_or(1.0, |l| l.scale);
+        if let Some(d) = camera_tweaks::evaluate_camera_distance(
+            &cfg,
+            event.entity.mount.is_some(),
+            living_scale,
+        ) {
+            event.distance = d;
+        }
+    }
+
+    fn sky_environment(&self, _host: &dyn ClientHost, event: &mut SkyEnvironmentEvent) {
+        if !self.time_dark_sky_active.load(Ordering::Acquire) {
+            return;
+        }
+        let dt = self.time_dark_day_time.load(Ordering::Acquire);
+        if dt >= 0 {
+            event.day_time = dt;
+        }
+        if self.time_dark_clear_weather.load(Ordering::Acquire) {
+            event.rain = 0.0;
+            event.thunder = 0.0;
+        }
+    }
+
+    fn screen_transparent_background(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut ScreenTransparentBackgroundEvent<'_>,
+    ) -> Flow {
+        if !self.time_dark_gui_active.load(Ordering::Acquire) {
+            return Flow::Continue;
+        }
+        let argb = self.time_dark_gui_argb.load(Ordering::Acquire);
+        if (argb >> 24) > 0 {
+            let [w, h] = event.batch.size();
+            event.batch.fill([0.0, 0.0, w, h], argb);
+        }
+        Flow::Cancel
+    }
+
+    fn render_frame_pre(&self, _host: &mut dyn ClientHost, _event: &mut RenderFramePreEvent) {
+        self.frame_counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn block_highlight(&self, host: &dyn ClientHost, event: &mut BlockHighlightEvent) -> Flow {
+        if !self.block_overlay_active.load(Ordering::Acquire) {
+            return Flow::Continue;
+        }
+        let cols = host.block_collision(event.pos);
+        let boxes = block_overlay::boxes_for_target(event.pos, &cols);
+        let seen_frame = self.frame_counter.load(Ordering::Acquire);
+        *self
+            .block_overlay_target
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(BlockOverlayFrameTarget { seen_frame, boxes });
+        Flow::Cancel
+    }
+
+    fn render_non_living_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut RenderNonLivingPreEvent<'_>,
+    ) -> Flow {
+        let ent_mask = self.render_hiders_entities.load(Ordering::Acquire);
+        if ent_mask != 0 && render_hiders::should_hide_non_living_kind(ent_mask, event.kind) {
+            return Flow::Cancel;
+        }
+        if self.arrow_hitboxes_active.load(Ordering::Acquire)
+            && arrow_hitboxes::is_arrow_kind(event.kind)
+        {
+            if let Some(t) = event.draw.entity_transform() {
+                let pos = t.position_at(event.entity.partial);
+                let cur_frame = self.frame_counter.load(Ordering::Acquire);
+                let mut arrows = self
+                    .arrow_frame_positions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if arrows.seen_frame != cur_frame {
+                    arrows.seen_frame = cur_frame;
+                    arrows.positions.clear();
+                }
+                if arrows.positions.len() < arrow_hitboxes::MAX_ARROW_BOXES {
+                    arrows.positions.push(pos);
+                }
+            }
+            return Flow::Continue;
+        }
+        if event.kind != "minecraft:item" || !self.dropped_items_active.load(Ordering::Acquire) {
+            return Flow::Continue;
+        }
+        let Some(item_state) = &event.entity.item else {
+            return Flow::Continue;
+        };
+        let Some(stack) = &item_state.stack else {
+            return Flow::Continue;
+        };
+        let cfg = *self
+            .dropped_items_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let scale = dropped_items::clamped_scale(&cfg);
+        if cfg.highlight
+            && let Some(t) = event.draw.entity_transform()
+        {
+            let pos = t.position_at(event.entity.partial);
+            let cur_frame = self.frame_counter.load(Ordering::Acquire);
+            let rgb = if cfg.rarity_color {
+                let lore = item_lore_plain(stack, host);
+                rarity_outline::parse_rarity_from_lore(&lore)
+                    .map_or(0x00FF_FFFF, SkyBlockRarity::rgb)
+            } else {
+                0x00FF_FFFF
+            };
+            let mut draws = self
+                .dropped_item_draws
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if draws.seen_frame != cur_frame {
+                draws.seen_frame = cur_frame;
+                draws.entries.clear();
+            }
+            if draws.entries.len() < dropped_items::MAX_HIGHLIGHT_ITEMS {
+                draws.entries.push((pos, rgb, scale));
+            }
+        }
+        if dropped_items::should_scale(&cfg) {
+            let (bob, spin_deg) =
+                dropped_items::dropped_item_bob_and_spin(event.entity.age, item_state.bob_offset);
+            event.draw.push();
+            event.draw.translate([0.0, bob + 0.125 * scale, 0.0]);
+            event.draw.scale([scale, scale, scale]);
+            event.draw.rotate_about([0.0, 1.0, 0.0], spin_deg, [0.0; 3]);
+            let ok = event
+                .draw
+                .item(stack, ItemDisplayContext::Ground, None, event.entity.id as i32);
+            event.draw.pop();
+            if ok {
+                return Flow::Cancel;
+            }
+        }
+        Flow::Continue
     }
 
     fn register_client_commands(
@@ -1679,6 +3572,15 @@ impl Hooks for Feet {
             "feet loadout list",
             "feet loadout bind <target:word> <key:word>",
             "feet loadout reset",
+            "feet sound",
+            "feet sound list",
+            "feet sound mute <id:word>",
+            "feet sound vol <id:word> <percent:integer>",
+            "feet sound replace <id:word> <replacement:word>",
+            "feet sound replace <id:word> <replacement:word> <pitch:word>",
+            "feet sound remove <id:word>",
+            "feet sound log",
+            "feet sound clear",
             "feet help",
         ] {
             event.commands.push(Command::new(spec));
@@ -2101,6 +4003,104 @@ impl Hooks for Feet {
                         Vec::new(),
                     )
                 }
+                FeetCommand::SoundList => {
+                    let en = st.config.module_enabled("sound_manager", false);
+                    let flag = if en { "ON" } else { "OFF" };
+                    let mut lines = vec![format!(
+                        "Sound Manager [{flag}] | {} rule(s) | log: {}",
+                        st.sound_manager.rules.len(),
+                        if st.sound_manager.log_sounds { "ON" } else { "OFF" }
+                    )];
+                    for r in &st.sound_manager.rules {
+                        let pct = (r.volume * 100.0).round() as i32;
+                        let mut detail = if pct == 0 {
+                            "mute".to_owned()
+                        } else {
+                            format!("{pct}%")
+                        };
+                        if let Some(rep) = &r.replace_with {
+                            detail.push_str(&format!(" -> {rep}"));
+                        }
+                        if let Some(p) = r.pitch {
+                            detail.push_str(&format!(" (pitch {p:.2})"));
+                        }
+                        lines.push(format!(" - {}: {detail}", r.id));
+                    }
+                    (Some(lines.join("\n")), Vec::new())
+                }
+                FeetCommand::SoundMute(id) => {
+                    let msg = match st.sound_manager.set_mute(&id) {
+                        Some(norm) => {
+                            st.flush_if_dirty(files);
+                            format!("Muted sound {norm}.")
+                        }
+                        None => "Invalid sound id.".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::SoundVolume { id, percent } => {
+                    let msg = match st.sound_manager.set_volume(&id, percent) {
+                        Some((norm, pct)) => {
+                            st.flush_if_dirty(files);
+                            format!("Set volume of {norm} to {pct}%.")
+                        }
+                        None => "Invalid sound id.".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::SoundReplace {
+                    id,
+                    replacement,
+                    pitch,
+                } => {
+                    let parsed_pitch = pitch.as_deref().and_then(|s| s.parse::<f32>().ok());
+                    let msg = match st.sound_manager.set_replace(&id, &replacement, parsed_pitch) {
+                        Some((norm, rep)) => {
+                            st.flush_if_dirty(files);
+                            match parsed_pitch {
+                                Some(p) => format!(
+                                    "Replaced {norm} -> {rep} (pitch {:.2}).",
+                                    p.clamp(0.5, 2.0)
+                                ),
+                                None => format!("Replaced {norm} -> {rep}."),
+                            }
+                        }
+                        None => "Invalid sound id or replacement.".to_owned(),
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::SoundRemove(id) => {
+                    let msg = if st.sound_manager.remove(&id) {
+                        st.flush_if_dirty(files);
+                        format!("Removed rule for {}.", sound_manager::normalize_sound_id(&id))
+                    } else {
+                        format!("No rule for {}.", sound_manager::normalize_sound_id(&id))
+                    };
+                    (Some(msg), Vec::new())
+                }
+                FeetCommand::SoundLogToggle => {
+                    st.sound_manager.log_sounds = !st.sound_manager.log_sounds;
+                    st.sound_manager.dirty = true;
+                    st.flush_if_dirty(files);
+                    let en = st.config.module_enabled("sound_manager", false);
+                    let suffix = if en {
+                        ""
+                    } else {
+                        " (enable Sound Manager module to activate)"
+                    };
+                    (
+                        Some(format!(
+                            "Sound logger: {}{suffix}.",
+                            if st.sound_manager.log_sounds { "ON" } else { "OFF" }
+                        )),
+                        Vec::new(),
+                    )
+                }
+                FeetCommand::SoundClear => {
+                    let n = st.sound_manager.clear();
+                    st.flush_if_dirty(files);
+                    (Some(format!("Cleared {n} sound rule(s).")), Vec::new())
+                }
                 FeetCommand::LoadoutList => {
                     let enabled = st.config.module_enabled("loadout_keybinds", false);
                     let state_str = if enabled { "ON" } else { "OFF" };
@@ -2366,8 +4366,13 @@ impl Hooks for Feet {
         self.ballista_sound_replace.store(false, Ordering::Release);
         self.kuudra_build_active.store(false, Ordering::Release);
         self.clear_kuudra_qol_flags();
+        *self
+            .etherwarp_frame_hit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let mut st = self.lock_state();
         st.reset_connection_state(true, event.external_server);
+        self.sync_section11_and_queue_refresh(&mut st, 0);
     }
 
     fn client_player_logging_out(
@@ -2379,6 +4384,10 @@ impl Hooks for Feet {
         self.ballista_sound_replace.store(false, Ordering::Release);
         self.kuudra_build_active.store(false, Ordering::Release);
         self.clear_kuudra_qol_flags();
+        *self
+            .etherwarp_frame_hit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let files = host.config_files();
         let mut st = self.lock_state();
         st.flush_if_dirty(files);
@@ -2388,6 +4397,10 @@ impl Hooks for Feet {
     fn client_level_load(&self, _host: &mut dyn ClientHost, _event: &mut ClientLevelLoadEvent<'_>) {
         self.ragnarock_sound_pending.store(false, Ordering::Release);
         self.clear_kuudra_qol_flags();
+        *self
+            .etherwarp_frame_hit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let mut st = self.lock_state();
         let is_sp = st.session.connected && !st.session.external_server;
         st.location.reset_on_level_load(is_sp);
@@ -2395,11 +4408,11 @@ impl Hooks for Feet {
         st.ragnarock.reset_level();
         st.corpse_profit.clear_capture();
         st.reset_kuudra_transient_state();
+        st.chat_waypoints.clear();
         st.slot_locking.on_screen_closed();
         if st.config.module_enabled("full_bright", false) {
             st.applied_fullbright = None;
         }
-        st.etherwarp_hit = None;
         st.route_guide.reset_level();
         st.navigation.reset_world();
         st.corpse_path.reset_level();
@@ -2412,6 +4425,7 @@ impl Hooks for Feet {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         st.session_dirty = true;
+        self.sync_section11_and_queue_refresh(&mut st, 0);
     }
 
     fn client_level_unload(
@@ -2420,11 +4434,16 @@ impl Hooks for Feet {
         _event: &mut ClientLevelUnloadEvent<'_>,
     ) {
         self.clear_kuudra_qol_flags();
+        *self
+            .etherwarp_frame_hit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         let mut st = self.lock_state();
         let is_sp = st.session.connected && !st.session.external_server;
         st.location.reset_on_level_load(is_sp);
         st.corpse_profit.clear_capture();
         st.reset_kuudra_transient_state();
+        st.chat_waypoints.clear();
         st.slot_locking.on_screen_closed();
         st.session_dirty = true;
     }
@@ -2453,11 +4472,18 @@ impl Hooks for Feet {
             | "set_player_team"
             | "player_info_update"
             | "player_info_remove"
-            | "boss_event"
-            | "set_title_text"
-            | "set_subtitle_text"
-            | "set_action_bar_text"
-            | "clear_titles" => {
+            | "boss_event" => {
+                self.lock_state().session_dirty = true;
+            }
+            "set_title_text" | "set_subtitle_text" => {
+                self.title_packet_seq.fetch_add(1, Ordering::AcqRel);
+                self.lock_state().session_dirty = true;
+            }
+            "set_action_bar_text" => {
+                self.lock_state().session_dirty = true;
+            }
+            "clear_titles" => {
+                self.title_clear_seq.fetch_add(1, Ordering::AcqRel);
                 self.lock_state().session_dirty = true;
             }
             _ => {}
@@ -2532,72 +4558,266 @@ impl Hooks for Feet {
         {
             *event.sound = Some(SoundPlay::ui("minecraft:block.note_block.hat").with_pitch(1.3));
         }
+        if self.etherwarp_sound_active.load(Ordering::Acquire) {
+            let ew_cfg = *self
+                .etherwarp_cfg
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match etherwarp_aim::evaluate_etherwarp_sound(
+                &ew_cfg,
+                &event.original.identifier,
+                event.original.pitch,
+            ) {
+                EtherwarpSoundAction::Keep => {}
+                EtherwarpSoundAction::Mute => {
+                    *event.sound = None;
+                    return;
+                }
+                EtherwarpSoundAction::Replace {
+                    identifier,
+                    volume,
+                    pitch,
+                } => {
+                    *event.sound = Some(
+                        SoundPlay::ui(identifier)
+                            .with_volume(volume)
+                            .with_pitch(pitch),
+                    );
+                    return;
+                }
+            }
+        }
+        if !self.sound_manager_active.load(Ordering::Acquire) {
+            return;
+        }
+        let log_line = {
+            let live = self
+                .sound_manager_live
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let log_opt = if live.presets.log_sounds && event.starting {
+                Some(format!(
+                    "[Sound] {} (vol {:.2}, pitch {:.2})",
+                    event.original.identifier, event.original.volume, event.original.pitch
+                ))
+            } else {
+                None
+            };
+            if let Some(sound) = event.sound.as_mut() {
+                match sound_manager::evaluate_sound(&live.presets, &live.rules, &sound.identifier) {
+                    SoundDecision::Keep => {}
+                    SoundDecision::Mute => {
+                        *event.sound = None;
+                    }
+                    SoundDecision::Modify {
+                        identifier,
+                        volume_mul,
+                        pitch_override,
+                    } => {
+                        if let Some(id) = identifier {
+                            sound.identifier = id;
+                        }
+                        sound.volume = (sound.volume * volume_mul).clamp(0.0, 4.0);
+                        if let Some(p) = pitch_override {
+                            sound.pitch = p;
+                        }
+                    }
+                }
+            }
+            log_opt
+        };
+        if let Some(line) = log_line {
+            let mut q = self
+                .sound_log_queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if q.len() < 16 {
+                q.push(line);
+            }
+        }
+    }
+
+    fn render_player_pre(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut RenderPlayerPreEvent<'_>,
+    ) -> Flow {
+        if !self.player_visuals_active.load(Ordering::Acquire) || event.who.local {
+            return Flow::Continue;
+        }
+        let cfg = *self
+            .player_visuals_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !cfg.hide_other_players {
+            return Flow::Continue;
+        }
+        let is_party = if cfg.keep_party_members {
+            let st = self.lock_state();
+            st.party
+                .members
+                .iter()
+                .any(|m| m.eq_ignore_ascii_case(event.who.name))
+        } else {
+            false
+        };
+        let dist_sq = if cfg.hide_near_only {
+            let cam_opt = host.camera().map(|c| c.position);
+            let pos_opt = event
+                .draw
+                .entity_transform()
+                .map(|t| t.position_at(event.player.partial));
+            match (cam_opt, pos_opt) {
+                (Some(cp), Some(pp)) => {
+                    let dx = pp[0] - cp[0];
+                    let dy = pp[1] - cp[1];
+                    let dz = pp[2] - cp[2];
+                    Some(dx * dx + dy * dy + dz * dz)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if player_visuals::should_hide_player(&cfg, false, is_party, dist_sq) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
     }
 
     fn render_living_tint(&self, host: &dyn ClientHost, event: &mut RenderLivingTintEvent<'_>) {
-        if !self.kuudra_build_active.load(Ordering::Acquire) {
-            return;
+        if self.kuudra_build_active.load(Ordering::Acquire) {
+            let st = self.lock_state();
+            if st.config.module_enabled("kuudra_build", false) {
+                if st
+                    .config
+                    .setting_bool("kuudra_build", "elle_highlight", true)
+                    && event.entity.kind != "minecraft:player"
+                    && event.entity.custom_name.is_some_and(|n| {
+                        let low = n.trim().to_ascii_lowercase();
+                        low == "elle" || low == "[npc] elle"
+                    })
+                {
+                    event.tint = 0xFF55_FFFF;
+                    return;
+                }
+                if st
+                    .config
+                    .setting_bool("kuudra_build", "fresh_highlight", true)
+                    && event.entity.kind == "minecraft:player"
+                    && let Some((_, name)) = st
+                        .kuudra_fresh_ids
+                        .iter()
+                        .find(|(id, _)| *id == event.entity.id)
+                    && st.kuudra_build.is_player_fresh(name, host.millis()).is_some()
+                {
+                    event.tint = 0xFF55_FF55;
+                }
+            }
         }
-        let st = self.lock_state();
-        if !st.config.module_enabled("kuudra_build", false) {
-            return;
-        }
-        if st
-            .config
-            .setting_bool("kuudra_build", "elle_highlight", true)
-            && event.entity.kind != "minecraft:player"
-            && event.entity.custom_name.is_some_and(|n| {
-                let low = n.trim().to_ascii_lowercase();
-                low == "elle" || low == "[npc] elle"
-            })
-        {
-            event.tint = 0xFF55_FFFF;
-            return;
-        }
-        if st
-            .config
-            .setting_bool("kuudra_build", "fresh_highlight", true)
+        if self.player_visuals_active.load(Ordering::Acquire)
             && event.entity.kind == "minecraft:player"
-            && let Some((_, name)) = st
-                .kuudra_fresh_ids
-                .iter()
-                .find(|(id, _)| *id == event.entity.id)
-            && st.kuudra_build.is_player_fresh(name, host.millis()).is_some()
         {
-            event.tint = 0xFF55_FF55;
+            let cfg = *self
+                .player_visuals_cfg
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let local_id = self.local_player_entity_id.load(Ordering::Acquire);
+            let is_local = local_id != 0 && event.entity.id == local_id;
+            event.tint = player_visuals::apply_opacity_to_tint(event.tint, &cfg, is_local);
+        }
+    }
+
+    fn living_model_posed(&self, _context: &dyn LoopContext, event: &mut LivingModelPosedEvent<'_>) {
+        if !self.player_scale_active.load(Ordering::Acquire)
+            || !player_visuals::is_player_model_layer(event.layer)
+        {
+            return;
+        }
+        let cfg = *self
+            .player_visuals_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let local_id = self.local_player_entity_id.load(Ordering::Acquire);
+        let is_local = local_id != 0 && event.entity.id == local_id;
+        let Some(scale) = player_visuals::should_scale_player(&cfg, is_local) else {
+            return;
+        };
+        if let Some(idx) = event.model.index("root") {
+            if let Some(mut pose) = event.model.pose(idx) {
+                let (nx, ny, nz, nxs, nys, nzs) = player_visuals::scale_pose_components(
+                    pose.x,
+                    pose.y,
+                    pose.z,
+                    pose.x_scale,
+                    pose.y_scale,
+                    pose.z_scale,
+                    scale,
+                );
+                pose.x = nx;
+                pose.y = ny;
+                pose.z = nz;
+                pose.x_scale = nxs;
+                pose.y_scale = nys;
+                pose.z_scale = nzs;
+                event.model.set_pose(idx, pose);
+            }
+        } else {
+            for name in player_visuals::HUMANOID_ROOT_PARTS {
+                if let Some(idx) = event.model.index(name)
+                    && let Some(mut pose) = event.model.pose(idx)
+                {
+                    let (nx, ny, nz, nxs, nys, nzs) = player_visuals::scale_pose_components(
+                        pose.x,
+                        pose.y,
+                        pose.z,
+                        pose.x_scale,
+                        pose.y_scale,
+                        pose.z_scale,
+                        scale,
+                    );
+                    pose.x = nx;
+                    pose.y = ny;
+                    pose.z = nz;
+                    pose.x_scale = nxs;
+                    pose.y_scale = nys;
+                    pose.z_scale = nzs;
+                    event.model.set_pose(idx, pose);
+                }
+            }
+        }
+    }
+
+    fn render_worn_equipment(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut RenderWornEquipmentEvent<'_>,
+    ) {
+        if !self.player_visuals_active.load(Ordering::Acquire)
+            || event.entity.kind != "minecraft:player"
+        {
+            return;
+        }
+        let cfg = *self
+            .player_visuals_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let local_id = self.local_player_entity_id.load(Ordering::Acquire);
+        if cfg.hide_other_armor && local_id != 0 && event.entity.id != local_id {
+            for slot in [
+                EquipmentRenderSlot::Head,
+                EquipmentRenderSlot::Chest,
+                EquipmentRenderSlot::Legs,
+                EquipmentRenderSlot::Feet,
+            ] {
+                event.equipment.hide(slot, EquipmentRenderPart::Base);
+            }
         }
     }
 
     fn render_name_tag(&self, host: &dyn ClientHost, event: &mut RenderNameTagEvent<'_>) {
-        if self.kuudra_qol_hide_stands.load(Ordering::Acquire)
-            && event.kind == "minecraft:armor_stand"
-            && qol::should_hide_armor_stand(true, event.text.as_deref())
-        {
-            event.visible = false;
-            return;
-        }
-        if !self.kuudra_build_active.load(Ordering::Acquire) {
-            return;
-        }
-        let st = self.lock_state();
-        if !st.config.module_enabled("kuudra_build", false)
-            || !st
-                .config
-                .setting_bool("kuudra_build", "fresh_timers", true)
-            || event.kind != "minecraft:player"
-        {
-            return;
-        }
-        let now_ms = host.millis();
-        if let Some((_, name)) = st
-            .kuudra_fresh_ids
-            .iter()
-            .find(|(id, _)| *id == event.entity_id)
-            && let Some(rem) = st.kuudra_build.is_player_fresh(name, now_ms)
-        {
-            *event.text = Some(format!("{name} §a[FRESH {rem:.1}s]"));
-            event.visible = true;
-        }
+        self.apply_render_name_tag(host.millis(), event);
     }
 
     fn container_mouse_input_pre(
@@ -2943,10 +5163,44 @@ impl Hooks for Feet {
 
     fn gui_layer_pre(
         &self,
-        _host: &dyn ClientHost,
+        host: &dyn ClientHost,
         event: &mut GuiLayerPreEvent<'_>,
     ) -> Flow {
         if event.layer == "minecraft:effects" && self.hide_hud_effects.load(Ordering::Acquire) {
+            return Flow::Cancel;
+        }
+        if event.layer == "minecraft:boss_overlay"
+            && (self.render_hiders_overlays.load(Ordering::Acquire)
+                & render_hiders::OVERLAY_BOSS_BAR)
+                != 0
+        {
+            return Flow::Cancel;
+        }
+        if event.layer == "minecraft:hotbar"
+            && self.hud_hiders_offhand_active.load(Ordering::Acquire)
+            && host.local_equipment(EquipmentSlot::OffHand).is_some()
+            && let (Ok(bar_id), Ok(sel_id)) = (
+                Identifier::parse("minecraft:hud/hotbar"),
+                Identifier::parse("minecraft:hud/hotbar_selection"),
+            )
+            && host.gui_sprite(&bar_id).is_some()
+            && host.gui_sprite(&sel_id).is_some()
+            && let Some(selected) = host.local_player().and_then(|p| p.selected_slot(host))
+            && let Some(inv) = host.local_inventory()
+        {
+            Self::draw_hotbar_without_offhand(event.draw, &inv, selected);
+            return Flow::Cancel;
+        }
+        if event.layer == "minecraft:crosshair" {
+            let tint = self.time_dark_world_argb.load(Ordering::Acquire);
+            if tint != 0 {
+                let [w, h] = event.draw.size();
+                event.draw.fill([0.0, 0.0, w, h], tint);
+            }
+        }
+        if self.kuudra_supplies_hide_title.load(Ordering::Acquire)
+            && qol::should_hide_gui_layer(true, event.layer, false, true)
+        {
             return Flow::Cancel;
         }
         if !self.kuudra_qol_in_kuudra.load(Ordering::Acquire) {
@@ -2964,6 +5218,63 @@ impl Hooks for Feet {
         }
     }
 
+    fn health_hud(
+        &self,
+        host: &mut dyn ClientHost,
+        event: &mut HealthHudEvent<'_>,
+    ) -> Option<Vec<GuiDraw>> {
+        if !self.hud_hiders_status_active.load(Ordering::Acquire) {
+            return None;
+        }
+        let heart_ok = Identifier::parse("minecraft:hud/heart/full")
+            .is_ok_and(|id| host.gui_sprite(&id).is_some());
+        let food_ok = Identifier::parse("minecraft:hud/food_full")
+            .is_ok_and(|id| host.gui_sprite(&id).is_some());
+        if !heart_ok || !food_ok {
+            return None;
+        }
+        let cfg = *self
+            .hud_hiders_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let kind = match event.inputs.kind {
+            HeartKind::Normal => StatusHeartKind::Normal,
+            HeartKind::Poisoned => StatusHeartKind::Poisoned,
+            HeartKind::Withered => StatusHeartKind::Withered,
+            HeartKind::Frozen => StatusHeartKind::Frozen,
+        };
+        let snap = StatusRowSnapshot {
+            health: event.inputs.health,
+            max_health: event.inputs.max_health,
+            absorption: event.inputs.absorption,
+            armor: event.inputs.armor,
+            food: event.inputs.food,
+            kind,
+            hunger: event.inputs.hunger,
+            hardcore: event.inputs.hardcore,
+            air: event.inputs.air,
+            max_air: event.inputs.max_air,
+            under_water: event.inputs.under_water,
+            vehicle_hearts: event.inputs.vehicle_hearts,
+        };
+        let sprites = hud_hiders::build_status_sprites(&cfg, &snap, event.wi, event.hi)?;
+        Some(
+            sprites
+                .into_iter()
+                .map(|s| GuiDraw::Sprite {
+                    sprite: Cow::Borrowed(s.sprite),
+                    x: s.x,
+                    y: s.y,
+                    w: s.w,
+                    h: s.h,
+                    region: None,
+                    color: 0xFFFF_FFFF,
+                    blend: Blend::Textured,
+                })
+                .collect(),
+        )
+    }
+
     fn screen_render_inventory_mob_effects(
         &self,
         _host: &dyn ClientHost,
@@ -2973,6 +5284,25 @@ impl Hooks for Feet {
             Flow::Cancel
         } else {
             Flow::Continue
+        }
+    }
+
+    fn level_loading_style(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut LevelLoadingStyleEvent<'_>,
+    ) {
+        if !self.loading_screen_active.load(Ordering::Acquire) {
+            return;
+        }
+        let cfg = *self
+            .loading_screen_cfg
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((bg, bar_bg, bar_fill)) = loading_screen::resolve_loading_colors(&cfg) {
+            event.style.background = bg;
+            event.style.bar_background = bar_bg;
+            event.style.bar_fill = bar_fill;
         }
     }
 
@@ -2987,22 +5317,157 @@ impl Hooks for Feet {
         Flow::Continue
     }
 
-    fn client_particle_added(
+    fn extract_block_screen_effect(
         &self,
-        _context: &dyn LoopContext,
-        event: &mut ClientParticleAddedEvent<'_>,
+        _host: &dyn ClientHost,
+        event: &mut ExtractBlockScreenEffectEvent,
     ) -> Flow {
-        if !self.kuudra_qol_hide_explosions.load(Ordering::Acquire) {
+        let mask = self.render_hiders_overlays.load(Ordering::Acquire);
+        if mask == 0 {
             return Flow::Continue;
         }
-        let ty = event.options.ty;
-        if self.explosion_key.get().is_some_and(|&k| k == ty)
-            || self.explosion_emitter_key.get().is_some_and(|&k| k == ty)
+        let hide = match event.effect {
+            BlockScreenEffect::Fire => (mask & render_hiders::OVERLAY_FIRE) != 0,
+            BlockScreenEffect::Water => (mask & render_hiders::OVERLAY_WATER) != 0,
+            BlockScreenEffect::Block => (mask & render_hiders::OVERLAY_BLOCK) != 0,
+        };
+        if hide {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn camera_overlay_pre(
+        &self,
+        _host: &dyn ClientHost,
+        event: &mut CameraOverlayPreEvent<'_>,
+    ) -> Flow {
+        let mask = self.render_hiders_overlays.load(Ordering::Acquire);
+        if mask == 0 {
+            return Flow::Continue;
+        }
+        let hide = match event.overlay {
+            CameraOverlay::Vignette => (mask & render_hiders::OVERLAY_VIGNETTE) != 0,
+            CameraOverlay::Equipment => (mask & render_hiders::OVERLAY_PUMPKIN) != 0,
+            CameraOverlay::PowderSnow => (mask & render_hiders::OVERLAY_POWDER_SNOW) != 0,
+            CameraOverlay::Portal => (mask & render_hiders::OVERLAY_PORTAL) != 0,
+            CameraOverlay::Spyglass => (mask & render_hiders::OVERLAY_SPYGLASS) != 0,
+            _ => false,
+        };
+        if hide {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn render_weather(
+        &self,
+        _host: &mut dyn ClientHost,
+        _event: &mut RenderWeatherEvent<'_>,
+    ) -> Flow {
+        if (self.render_hiders_overlays.load(Ordering::Acquire) & render_hiders::OVERLAY_WEATHER)
+            != 0
         {
             Flow::Cancel
         } else {
             Flow::Continue
         }
+    }
+
+    fn tick_weather_effects(
+        &self,
+        _host: &mut dyn ClientHost,
+        _event: &mut TickWeatherEffectsEvent<'_>,
+    ) -> Flow {
+        if (self.render_hiders_overlays.load(Ordering::Acquire) & render_hiders::OVERLAY_WEATHER)
+            != 0
+        {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn render_entity_flames_pre(
+        &self,
+        _host: &dyn ClientHost,
+        _event: &mut RenderEntityFlamesPreEvent<'_>,
+    ) -> Flow {
+        if (self.render_hiders_overlays.load(Ordering::Acquire)
+            & render_hiders::OVERLAY_ENTITY_FIRE)
+            != 0
+        {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn nausea_distortion_pre(
+        &self,
+        _host: &dyn ClientHost,
+        _event: &mut NauseaDistortionPreEvent,
+    ) -> Flow {
+        if (self.render_hiders_overlays.load(Ordering::Acquire) & render_hiders::OVERLAY_NAUSEA)
+            != 0
+        {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn darkness_scale(&self, _host: &dyn ClientHost, event: &mut DarknessScaleEvent) {
+        if (self.render_hiders_overlays.load(Ordering::Acquire) & render_hiders::OVERLAY_DARKNESS)
+            != 0
+        {
+            event.scale = 0.0;
+        }
+    }
+
+    fn client_particle_added(
+        &self,
+        _context: &dyn LoopContext,
+        event: &mut ClientParticleAddedEvent<'_>,
+    ) -> Flow {
+        let ty = event.options.ty;
+        let hide_explosions_qol = self.kuudra_qol_hide_explosions.load(Ordering::Acquire);
+        let p_mask = self.render_hiders_particles.load(Ordering::Acquire);
+        if !hide_explosions_qol && p_mask == 0 {
+            return Flow::Continue;
+        }
+        let is_explosion = self.explosion_key.get().is_some_and(|&k| k == ty)
+            || self.explosion_emitter_key.get().is_some_and(|&k| k == ty);
+        if is_explosion
+            && (hide_explosions_qol || (p_mask & render_hiders::PARTICLE_EXPLOSIONS) != 0)
+        {
+            return Flow::Cancel;
+        }
+        if p_mask != 0
+            && let Some(keys) = self.render_hider_keys.get()
+        {
+            let hide = ((p_mask & render_hiders::PARTICLE_DAMAGE_HEARTS) != 0
+                && (ty == keys.damage_indicator || ty == keys.heart))
+                || ((p_mask & render_hiders::PARTICLE_POTION_SWIRLS) != 0
+                    && (ty == keys.entity_effect || ty == keys.instant_effect))
+                || ((p_mask & render_hiders::PARTICLE_CRITS) != 0
+                    && (ty == keys.crit || ty == keys.enchanted_hit || ty == keys.sweep_attack))
+                || ((p_mask & render_hiders::PARTICLE_FIRE_SMOKE) != 0
+                    && (ty == keys.flame
+                        || ty == keys.soul_fire_flame
+                        || ty == keys.small_flame
+                        || ty == keys.lava
+                        || ty == keys.smoke
+                        || ty == keys.large_smoke))
+                || ((p_mask & render_hiders::PARTICLE_FIREWORKS) != 0
+                    && (ty == keys.firework || ty == keys.flash));
+            if hide {
+                return Flow::Cancel;
+            }
+        }
+        Flow::Continue
     }
 
     fn mouse_button_post(&self, host: &mut dyn ClientHost, event: &mut MouseButtonPostEvent) {
@@ -3146,6 +5611,14 @@ impl Hooks for Feet {
                         st.kuudra_build.reset();
                     } else if to == features::kuudra::state::KuudraPhase::Build {
                         st.kuudra_build.reset();
+                    } else if matches!(
+                        to,
+                        features::kuudra::state::KuudraPhase::Stun
+                            | features::kuudra::state::KuudraPhase::Dps
+                            | features::kuudra::state::KuudraPhase::BossP4
+                            | features::kuudra::state::KuudraPhase::BossP5
+                    ) {
+                        st.kuudra_build.mark_complete();
                     } else if to == features::kuudra::state::KuudraPhase::Finished
                         && st.config.module_enabled("kuudra_qol", false)
                     {
@@ -3190,6 +5663,11 @@ impl Hooks for Feet {
                 }
             }
             let mut cancel_chat = false;
+            if st.config.module_enabled("chat_waypoints", true) {
+                let cw_cfg = st.chat_waypoints_cfg();
+                st.chat_waypoints
+                    .on_chat(&plain, self_name.as_deref(), now_ms, &cw_cfg);
+            }
             if st.config.module_enabled("kuudra_build", false) && in_kuudra {
                 let send_fresh = st.config.setting_bool("kuudra_build", "fresh_msg", false);
                 let hide_elle = st
@@ -3211,13 +5689,27 @@ impl Hooks for Feet {
                     cancel_chat = true;
                 }
             }
-            if st.config.module_enabled("kuudra_supplies", false) && in_kuudra {
-                let scfg = st.supplies_cfg();
+            let sup_en_chat = st.config.module_enabled("kuudra_supplies", false);
+            let pearls_en_chat = st.config.module_enabled("kuudra_pearls", false);
+            let mut second_supply_sound = false;
+            if (sup_en_chat || pearls_en_chat) && in_kuudra {
+                let mut scfg = st.supplies_cfg();
+                let alert_en = scfg.second_supply_alert;
+                if !sup_en_chat {
+                    scfg.no_pre_chat = false;
+                    scfg.second_supply_chat = false;
+                    scfg.custom_recovery_enabled = false;
+                }
                 let last_pp = st.last_player_pos;
+                let rem_second_en = st.config.module_enabled("kuudra_reminders", false)
+                    && st
+                        .config
+                        .setting_bool("kuudra_reminders", "second_supply_line", true);
                 let RuntimeState {
                     kuudra_supplies,
                     kuudra_pearls,
                     kuudra_run,
+                    reminders,
                     ..
                 } = &mut *st;
                 if plain.contains("Head over to the main platform")
@@ -3245,11 +5737,24 @@ impl Hooks for Feet {
                 ) {
                     kuudra_pearls.clear_pickup();
                 }
+                if kuudra_supplies.evaluate_second_supply_alert(now_ms, alert_en) {
+                    second_supply_sound = true;
+                }
+                if let Some(mid) = kuudra_supplies.missing_pre_id
+                    && let Some(pile) = pile_from_no_pre_id(mid)
+                {
+                    reminders.sync_external_missing_pile(
+                        kuudra_supplies.detected_pre,
+                        pile,
+                        now_ms,
+                        rem_second_en,
+                    );
+                }
             }
             if st.config.module_enabled("kuudra_p5_timer", false) {
                 st.p5_timer.on_chat(&plain, self_name.as_deref(), in_kuudra);
             }
-            let hollow_sound = if st.config.module_enabled("kuudra_reminders", false) {
+            let hollow_sound = (if st.config.module_enabled("kuudra_reminders", false) {
                 let hollow_enabled = st
                     .config
                     .setting_bool("kuudra_reminders", "hollow_reminder", true);
@@ -3271,7 +5776,7 @@ impl Hooks for Feet {
                 ) && alert_sound
             } else {
                 false
-            };
+            }) || second_supply_sound;
             let hit_actions = if st.config.module_enabled("kuudra_hit_indicator", false) {
                 let only_k = st
                     .config
@@ -3476,6 +5981,11 @@ impl Hooks for Feet {
             if matches!(purpose, core::http::HttpPurpose::DyeList) {
                 if let HttpOutcome::Response { status: 200, body } = event.outcome {
                     st.dye_preview.on_dyes_http(body.as_slice(), files);
+                    sync_dye_preview_live(
+                        &st.config,
+                        &st.dye_preview,
+                        st.active_screen == ActiveScreen::DyePreview,
+                    );
                 } else {
                     st.dye_preview.dyes_requested = false;
                 }
@@ -3568,12 +6078,12 @@ impl Hooks for Feet {
             kuudra_pos,
             build_spot,
             supply_target,
+            supply_target_depth,
             supplies_draw,
             pearls_draw,
             build_draw,
             slice4_draw,
             qol_cannons,
-            ether_draw,
             nav_draw,
             corpse_draw,
             route_draw,
@@ -3581,8 +6091,17 @@ impl Hooks for Feet {
             parkour_frames,
             vampire_draw,
             timecharm_draw,
+            chat_waypoints_draw,
         ) = {
             let cam_opt = host.camera();
+            let bobber_pos = host
+                .client_session()
+                .client_fishing_hook()
+                .map(|h| [h.position.x, h.position.y, h.position.z]);
+            let sneaking = host
+                .local_player()
+                .and_then(|p| p.entity().is_shift_key_down(host))
+                .unwrap_or(false);
             let mut st = self.lock_state();
             let p5_en = st.config.module_enabled("kuudra_p5_timer", false) && st.p5_timer.in_lair();
             let rem_en = st.config.module_enabled("kuudra_reminders", false);
@@ -3612,6 +6131,14 @@ impl Hooks for Feet {
             } else {
                 None
             };
+            let supply_depth = if st
+                .config
+                .setting_bool("kuudra_reminders", "through_walls", true)
+            {
+                WorldDepth::ThroughWalls
+            } else {
+                WorldDepth::Tested
+            };
             let supplies_draw = if st.config.module_enabled("kuudra_supplies", false)
                 && st.location.is_current_area(&[Island::Kuudra])
                 && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Supplies
@@ -3624,6 +6151,16 @@ impl Hooks for Feet {
                 };
                 let crates: Vec<[f64; 3]> = if cfg.beacons {
                     st.kuudra_supplies.crates.iter().map(|c| c.pos).collect()
+                } else {
+                    Vec::new()
+                };
+                let drop_off_spots: Vec<([f64; 3], &'static str, bool)> = if cfg.pile_waypoints {
+                    let piles = st.kuudra_waypoints.drop_off_piles;
+                    st.kuudra_supplies
+                        .remaining_drop_off_piles(&piles)
+                        .into_iter()
+                        .map(|(_, p, is_missing)| (p.pos, p.name, is_missing))
+                        .collect()
                 } else {
                     Vec::new()
                 };
@@ -3652,9 +6189,20 @@ impl Hooks for Feet {
                 } else {
                     Vec::new()
                 };
-                let reel_radius = cfg.reel_range_radius;
+                let reel_radius = SUPPLY_REEL_RADIUS;
                 let player_pos = st.last_player_pos;
-                Some((crates, crate_boxes, giants, tentacles, reel_crates, reel_radius, player_pos, depth))
+                Some((
+                    crates,
+                    drop_off_spots,
+                    crate_boxes,
+                    giants,
+                    tentacles,
+                    reel_crates,
+                    reel_radius,
+                    player_pos,
+                    bobber_pos,
+                    depth,
+                ))
             } else {
                 None
             };
@@ -3672,14 +6220,13 @@ impl Hooks for Feet {
                     WorldDepth::Tested
                 };
                 let ping = st.server_metrics.average_ping_ms();
-                let eye = [
-                    cam.position[0],
-                    cam.position[1] + f64::from(cam.eye_height),
-                    cam.position[2],
-                ];
+                let eye = cam.position;
                 let tier = st.kuudra_run.tier;
                 let missing_id = st.kuudra_supplies.missing_pre_id;
-                let (markers, stand_blocks) = if st
+                let completed_ids = st
+                    .kuudra_supplies
+                    .completed_pile_ids(&st.kuudra_waypoints.drop_off_piles);
+                let (markers, stand_blocks, play_ready_sound) = if st
                     .config
                     .setting_bool("kuudra_pearls", "pearl_waypoints", true)
                 {
@@ -3691,15 +6238,21 @@ impl Hooks for Feet {
                     kuudra_pearls.active_pearl_markers(
                         pp,
                         eye,
+                        sneaking,
                         u64::from(ping),
                         tier,
                         missing_id,
+                        &completed_ids,
                         kuudra_waypoints,
                         now_ms,
                     )
                 } else {
-                    (Vec::new(), Vec::new())
+                    (Vec::new(), Vec::new(), false)
                 };
+                if play_ready_sound {
+                    self.pending_pearl_ready_sound.store(true, Ordering::Release);
+                }
+                st.kuudra_pearl_markers = markers.clone();
                 let ew: Vec<[f64; 3]> = if st
                     .config
                     .setting_bool("kuudra_pearls", "etherwarp_waypoints", true)
@@ -3868,24 +6421,6 @@ impl Hooks for Feet {
                 None
             };
 
-            let ether_draw = if st.config.module_enabled("etherwarp_aim", false)
-                && let Some(hit) = st.etherwarp_hit
-            {
-                let show_fail = st.config.setting_bool("etherwarp_aim", "show_fail", true);
-                let style = match st.config.setting_choice("etherwarp_aim", "render_style", 3, 0) {
-                    1 => BoxStyle::Outline,
-                    2 => BoxStyle::Filled,
-                    _ => BoxStyle::FilledOutline,
-                };
-                if hit.valid || show_fail {
-                    Some((hit, style))
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
             let nav_draw = if st.config.module_enabled("navigation", false)
                 && let Some(target) = st.navigation.target
             {
@@ -4039,18 +6574,40 @@ impl Hooks for Feet {
                 None
             };
 
+            let chat_waypoints_draw = if st.config.module_enabled("chat_waypoints", true) {
+                st.chat_waypoints.prune(now_ms);
+                if st.chat_waypoints.waypoints.is_empty() {
+                    None
+                } else {
+                    let cw_cfg = st.chat_waypoints_cfg();
+                    let depth = if cw_cfg.through_walls {
+                        WorldDepth::ThroughWalls
+                    } else {
+                        WorldDepth::Tested
+                    };
+                    Some((
+                        st.chat_waypoints.waypoints.clone(),
+                        cw_cfg.show_beam,
+                        cw_cfg.show_distance,
+                        depth,
+                    ))
+                }
+            } else {
+                None
+            };
+
             (
                 peek,
                 thick,
                 st.last_kuudra_pos,
                 build,
                 supply,
+                supply_depth,
                 supplies_draw,
                 pearls_draw,
                 build_draw,
                 slice4_draw,
                 qol_cannons,
-                ether_draw,
                 nav_draw,
                 corpse_draw,
                 route_draw,
@@ -4058,6 +6615,7 @@ impl Hooks for Feet {
                 None::<Vec<features::rift::mirrorverse_parkour::ParkourRenderFrame>>,
                 vampire_draw,
                 timecharm_draw,
+                chat_waypoints_draw,
             )
         };
 
@@ -4113,6 +6671,10 @@ impl Hooks for Feet {
         };
         let _ = parkour_frames;
 
+        let cam_opt = host.camera();
+        self.draw_section11_world_overlays(event.draw, cam_opt.as_ref().map(|c| c.position), now_ms);
+        self.update_and_draw_etherwarp_overlay(host, event.draw, cam_opt.as_ref(), now_ms);
+
         if !peek_tracer
             && build_spot.is_none()
             && supply_target.is_none()
@@ -4121,7 +6683,6 @@ impl Hooks for Feet {
             && build_draw.is_none()
             && slice4_draw.is_none()
             && qol_cannons.is_none()
-            && ether_draw.is_none()
             && nav_draw.is_none()
             && corpse_draw.is_none()
             && route_draw.is_none()
@@ -4129,10 +6690,11 @@ impl Hooks for Feet {
             && parkour_draw.is_none()
             && vampire_draw.is_none()
             && timecharm_draw.is_none()
+            && chat_waypoints_draw.is_none()
         {
             return;
         }
-        let Some(cam) = host.camera() else {
+        let Some(cam) = cam_opt else {
             return;
         };
         let pitch = cam.pitch.to_radians() as f64;
@@ -4140,7 +6702,7 @@ impl Hooks for Feet {
         let cp = pitch.cos();
         let origin = [
             cam.position[0] - yaw.sin() * cp,
-            cam.position[1] + f64::from(cam.eye_height) - pitch.sin(),
+            cam.position[1] - pitch.sin(),
             cam.position[2] + yaw.cos() * cp,
         ];
 
@@ -4181,11 +6743,12 @@ impl Hooks for Feet {
                 WorldDepth::Tested,
             );
         }
-        if let Some((crates, crate_boxes, giants, tentacles, reel_crates, reel_radius, player_pos, depth)) = supplies_draw {
+        if let Some((crates, drop_off_spots, crate_boxes, giants, tentacles, reel_crates, reel_radius, player_pos, bobber_pos, depth)) = supplies_draw {
             for pos in crates {
-                let _ = render3d::draw_beacon_beam(
+                let c = [pos[0] + 0.5, pos[1], pos[2] + 1.5];
+                let _ = render3d::draw_beacon_beam_at(
                     event.draw,
-                    [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32],
+                    [c[0], c[1] - 1.0, c[2]],
                     100,
                     0xAA55_FFFF,
                     depth,
@@ -4193,26 +6756,68 @@ impl Hooks for Feet {
                 let _ = render3d::draw_styled_box(
                     event.draw,
                     Aabb::new(
-                        [pos[0] - 0.5, pos[1] - 0.5, pos[2] - 0.5],
-                        [pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5],
+                        [c[0] - 0.5, c[1] - 1.0, c[2] - 0.5],
+                        [c[0] + 0.5, c[1], c[2] + 0.5],
                     ),
                     0xBB55_FFFF,
                     BoxStyle::FilledOutline,
                     depth,
                 );
             }
+            for (pos, name, is_missing_pre) in drop_off_spots {
+                let col = if is_missing_pre {
+                    0xCC55_FF55
+                } else {
+                    0xCCFF_AA33
+                };
+                let center = [pos[0] + 0.5, 79.1, pos[2] + 0.5];
+                let _ = render3d::draw_beacon_beam_at(
+                    event.draw,
+                    [pos[0] + 0.5, pos[1], pos[2] + 0.5],
+                    40,
+                    (col & 0x00FF_FFFF) | 0x8800_0000,
+                    depth,
+                );
+                let _ = render3d::draw_styled_box(
+                    event.draw,
+                    Aabb::new(pos, [pos[0] + 1.0, pos[1] + 1.0, pos[2] + 1.0]),
+                    col,
+                    BoxStyle::FilledOutline,
+                    depth,
+                );
+                let inside = player_pos.is_some_and(|pp| crate_in_reel_range(pp, center, 2.0));
+                let ring_col = if inside { 0xDD55_FF55 } else { col };
+                let _ = render3d::draw_ring(
+                    event.draw,
+                    center,
+                    2.0,
+                    48,
+                    ring_col,
+                    2.0,
+                    depth,
+                );
+                let _ = render3d::draw_world_text(
+                    event.draw,
+                    [pos[0] + 0.5, pos[1] + 2.5, pos[2] + 0.5],
+                    name.to_ascii_uppercase(),
+                    col,
+                    1.3,
+                    depth,
+                );
+            }
             for pos in reel_crates {
-                let in_range = player_pos
-                    .is_some_and(|pp| crate_in_reel_range(pp, pos, reel_radius));
+                let c = [pos[0] + 0.5, pos[1], pos[2] + 1.5];
+                let in_range = bobber_pos
+                    .is_some_and(|bp| bobber_in_reel_range(bp, c, reel_radius));
                 let col = if in_range { 0xDD55_FF55 } else { 0xCCFF_5555 };
                 let _ = render3d::draw_ring(
                     event.draw,
-                    [pos[0], pos[1] + 0.15, pos[2]],
+                    [c[0], c[1] + 0.95, c[2]],
                     reel_radius,
-                    48,
+                    60,
                     col,
-                    2.0,
-                    depth,
+                    3.0,
+                    WorldDepth::ThroughWalls,
                 );
             }
             for bbox in crate_boxes {
@@ -4276,15 +6881,31 @@ impl Hooks for Feet {
                     BoxStyle::FilledOutline,
                     WorldDepth::ThroughWalls,
                 );
-                let text = m.timer_text.as_deref().unwrap_or(&m.label);
+                let label_text = if let Some(t) = m.timer_text.as_deref() {
+                    format!("{} {t}", m.label)
+                } else {
+                    m.label.clone()
+                };
                 let _ = render3d::draw_world_text(
                     event.draw,
                     [m.render_pos[0], m.render_pos[1] + 0.35, m.render_pos[2]],
-                    text,
+                    label_text,
                     col,
                     1.0,
                     WorldDepth::ThroughWalls,
                 );
+                if m.pile_id.is_some() {
+                    let _ = render3d::draw_styled_box(
+                        event.draw,
+                        Aabb::new(
+                            [m.target[0] - 0.5, m.target[1] - 1.0, m.target[2] - 0.5],
+                            [m.target[0] + 0.5, m.target[1], m.target[2] + 0.5],
+                        ),
+                        col,
+                        BoxStyle::Outline,
+                        WorldDepth::ThroughWalls,
+                    );
+                }
                 if draw_lines {
                     let _ = render3d::draw_line_strip(
                         event.draw,
@@ -4446,7 +7067,7 @@ impl Hooks for Feet {
                 &[origin, pos],
                 0xFFFF_55FF,
                 2.5,
-                WorldDepth::Tested,
+                supply_target_depth,
             );
             let aabb = Aabb::new(
                 [pos[0] - 0.5, pos[1] - 1.0, pos[2] - 0.5],
@@ -4457,7 +7078,7 @@ impl Hooks for Feet {
                 aabb,
                 0xFFFF_55FF,
                 2.5,
-                WorldDepth::Tested,
+                supply_target_depth,
             );
             let _ = render3d::draw_world_text(
                 event.draw,
@@ -4465,13 +7086,43 @@ impl Hooks for Feet {
                 label,
                 0xFFFF_55FF,
                 1.2,
-                WorldDepth::Tested,
+                supply_target_depth,
             );
         }
-        if let Some((hit, style)) = ether_draw {
-            let color = if hit.valid { 0xCC55_FF55 } else { 0xCCFF_5555 };
-            let aabb = Aabb::from_block(hit.pos).inflate(0.002);
-            let _ = render3d::draw_styled_box(event.draw, aabb, color, style, WorldDepth::Tested);
+        if let Some((wps, show_beam, show_dist, depth)) = chat_waypoints_draw {
+            for wp in wps {
+                let _ = render3d::draw_styled_box(
+                    event.draw,
+                    Aabb::from_block(wp.pos),
+                    wp.color,
+                    BoxStyle::FilledOutline,
+                    depth,
+                );
+                if show_beam {
+                    let _ = render3d::draw_beacon_beam(
+                        event.draw,
+                        wp.pos,
+                        256,
+                        render3d::multiply_alpha(wp.color, 0.7),
+                        depth,
+                    );
+                }
+                let center = [
+                    f64::from(wp.pos[0]) + 0.5,
+                    f64::from(wp.pos[1]) + 1.8,
+                    f64::from(wp.pos[2]) + 0.5,
+                ];
+                let text = if show_dist {
+                    let dx = center[0] - cam.position[0];
+                    let dy = center[1] - cam.position[1];
+                    let dz = center[2] - cam.position[2];
+                    let d = (dx * dx + dy * dy + dz * dz).sqrt();
+                    format!("{} ({d:.0}m)", wp.label)
+                } else {
+                    wp.label
+                };
+                let _ = render3d::draw_world_text(event.draw, center, text, wp.color, 1.2, depth);
+            }
         }
         if let Some((target, label, path, beam, lw)) = nav_draw {
             let _ = render3d::draw_line_strip(event.draw, &path, 0xFF55_FFFF, lw, WorldDepth::Tested);
@@ -4914,13 +7565,26 @@ impl Hooks for Feet {
         } else {
             None
         };
-        let self_name = if playing && (p5_en || sup_en || build_en) {
+        let self_name = if playing && (p5_en || sup_en || pearls_en || build_en) {
             host.local_player().and_then(|p| p.entity().name(host))
         } else {
             None
         };
-        let kuudra_scan = if playing && in_kuudra_area && (p5_en || rem_en || hit_en || sup_en || build_en || qol_en) {
+        let kuudra_scan = if playing && in_kuudra_area && (p5_en || rem_en || hit_en || sup_en || pearls_en || build_en || qol_en) {
             player_pos.map(|pp| scan_kuudra_world(host, pp))
+        } else {
+            None
+        };
+        let live_supply_titles = if playing
+            && (sup_en || pearls_en)
+            && in_kuudra_area
+            && kuudra_phase == features::kuudra::state::KuudraPhase::Supplies
+        {
+            host.client_session().client_titles().map(|t| {
+                let title = t.title.as_ref().and_then(|tx| host.text_string(tx).ok());
+                let subtitle = t.subtitle.as_ref().and_then(|tx| host.text_string(tx).ok());
+                (title, subtitle)
+            })
         } else {
             None
         };
@@ -5007,7 +7671,7 @@ impl Hooks for Feet {
         };
 
         let files = host.config_files();
-        let (rag_actions, pcmd_send, hit_actions, danger_sound, close_server_screen, shop_click_slot, loadout_click_slot, bob_sync, fb_sync) = {
+        let (rag_actions, pcmd_send, hit_actions, danger_sound, pling_alert, close_server_screen, shop_click_slot, loadout_click_slot, fb_sync) = {
             let mut st = self.lock_state();
             st.ensure_loaded(files);
             if let Some(snap) = fresh_snapshot {
@@ -5106,21 +7770,6 @@ impl Hooks for Feet {
                 fb_en && st.config.setting_bool("full_bright", "no_nv_flicker", true),
                 Ordering::Release,
             );
-            let vb_en = st.config.module_enabled("view_bobbing", false);
-            let vb_desired =
-                st.config.setting_choice("view_bobbing", "mode", 2, 0) == 1;
-            let bob_sync = if vb_en {
-                if st.applied_view_bobbing != Some(vb_desired) {
-                    st.applied_view_bobbing = Some(vb_desired);
-                    Some((true, vb_desired))
-                } else {
-                    None
-                }
-            } else if st.applied_view_bobbing.take().is_some() {
-                Some((false, false))
-            } else {
-                None
-            };
             let fb_sync = if fb_en {
                 if st.applied_fullbright != Some(fb_max_b) {
                     st.applied_fullbright = Some(fb_max_b);
@@ -5145,10 +7794,44 @@ impl Hooks for Feet {
                 qol_active && st.config.setting_bool("kuudra_qol", "hide_explosions", false),
                 Ordering::Release,
             );
-            self.kuudra_qol_hide_stands.store(
-                qol_active && st.config.setting_bool("kuudra_qol", "hide_armor_stands", false),
-                Ordering::Release,
-            );
+            let hide_qol_stands =
+                qol_active && st.config.setting_bool("kuudra_qol", "hide_armor_stands", false);
+            self.kuudra_qol_hide_stands
+                .store(hide_qol_stands, Ordering::Release);
+            let hide_sup_stands = in_kuudra_area
+                && sup_en
+                && st
+                    .config
+                    .setting_bool("kuudra_supplies", "hide_supply_stands", true);
+            self.kuudra_hide_supply_stands
+                .store(hide_sup_stands, Ordering::Release);
+            if let Some(scan) = &kuudra_scan {
+                let mut hset = self
+                    .kuudra_hidden_supply_stand_ids
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                hset.clear();
+                if hide_sup_stands {
+                    hset.extend(scan.hidden_supply_stand_ids.iter().copied());
+                }
+                let mut uset = self
+                    .kuudra_useless_stand_ids
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                uset.clear();
+                if hide_qol_stands {
+                    uset.extend(scan.useless_stand_ids.iter().copied());
+                }
+            } else if !in_kuudra_area || (!sup_en && !qol_en) {
+                self.kuudra_hidden_supply_stand_ids
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
+                self.kuudra_useless_stand_ids
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
+            }
             self.kuudra_qol_block_jump.store(
                 qol_active
                     && st.config.setting_bool("kuudra_qol", "block_boss_jump", false)
@@ -5178,8 +7861,10 @@ impl Hooks for Feet {
                     .iter()
                     .map(|(id, name, _)| (*id, name.clone()))
                     .collect();
-                st.kuudra_build
-                    .update_live_piles(scan.build_piles.clone(), now_ms);
+                if st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Build {
+                    st.kuudra_build
+                        .update_live_piles(scan.build_piles.clone(), now_ms);
+                }
             }
             if in_kuudra_area {
                 let sidebar = st.session.sidebar_lines.clone();
@@ -5194,30 +7879,59 @@ impl Hooks for Feet {
                     st.kuudra_run.on_kuudra_y(k.pos[1], now_ms);
                 }
             }
+            let mut second_supply_sound = false;
             if (sup_en || pearls_en)
                 && in_kuudra_area
                 && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Supplies
             {
-                let progress_pct = {
-                    let RuntimeState {
-                        session,
-                        kuudra_supplies,
-                        ..
-                    } = &mut *st;
-                    session
-                        .title
-                        .as_deref()
-                        .and_then(|t| kuudra_supplies.on_title(t, now_ms))
-                        .or_else(|| {
-                            session
-                                .subtitle
-                                .as_deref()
-                                .and_then(|t| kuudra_supplies.on_title(t, now_ms))
-                        })
-                };
-                if let Some(pct) = progress_pct {
-                    let tier = st.kuudra_run.tier;
-                    st.kuudra_pearls.on_pickup_progress(pct, tier, now_ms);
+                let cur_title_seq = self.title_packet_seq.load(Ordering::Acquire);
+                let cur_clear_seq = self.title_clear_seq.load(Ordering::Acquire);
+                let (live_title, live_subtitle) = live_supply_titles
+                    .unwrap_or((None, None));
+                let tier = st.kuudra_run.tier;
+                let mut live_supply_pct = None;
+                if live_title.is_none() && live_subtitle.is_none() {
+                    st.last_title_clear_seq = cur_clear_seq;
+                    st.last_title_packet_seq = cur_title_seq;
+                    if st.last_title_text.is_some() || st.last_subtitle_text.is_some() {
+                        st.last_title_text = None;
+                        st.last_subtitle_text = None;
+                        st.kuudra_supplies.clear_pickup();
+                        st.kuudra_pearls.clear_pickup();
+                    }
+                } else if cur_clear_seq != st.last_title_clear_seq
+                    && cur_title_seq == st.last_title_packet_seq
+                {
+                    st.last_title_clear_seq = cur_clear_seq;
+                    st.last_title_text = None;
+                    st.last_subtitle_text = None;
+                    st.kuudra_supplies.clear_pickup();
+                    st.kuudra_pearls.clear_pickup();
+                } else {
+                    st.last_title_clear_seq = cur_clear_seq;
+                    live_supply_pct = supplies::parse_supply_progress_titles(
+                        live_title.as_deref(),
+                        live_subtitle.as_deref(),
+                    );
+                    if cur_title_seq != st.last_title_packet_seq
+                        || live_title != st.last_title_text
+                        || live_subtitle != st.last_subtitle_text
+                    {
+                        st.last_title_packet_seq = cur_title_seq;
+                        st.last_title_text = live_title.clone();
+                        st.last_subtitle_text = live_subtitle.clone();
+                        if let Some(pct) = live_supply_pct {
+                            st.kuudra_supplies.on_title_progress(pct, tier, now_ms);
+                            if pct < 100 {
+                                st.kuudra_pearls.on_pickup_progress(pct, tier, now_ms);
+                            } else {
+                                st.kuudra_pearls.clear_pickup();
+                            }
+                        } else {
+                            st.kuudra_supplies.clear_pickup();
+                            st.kuudra_pearls.clear_pickup();
+                        }
+                    }
                 }
                 if let (Some(scan), Some(pp)) = (&kuudra_scan, player_pos) {
                     let drop_offs = st.kuudra_waypoints.drop_off_piles;
@@ -5232,22 +7946,56 @@ impl Hooks for Feet {
                         pp,
                         now_ms,
                     );
-                    if sup_en {
-                        let scfg = st.supplies_cfg();
-                        let RuntimeState {
-                            kuudra_supplies,
-                            kuudra_run,
-                            ..
-                        } = &mut *st;
-                        kuudra_supplies.detect_and_check_no_pre(
-                            pp,
+                    let mut scfg = st.supplies_cfg();
+                    let alert_en = scfg.second_supply_alert;
+                    if !sup_en {
+                        scfg.no_pre_chat = false;
+                        scfg.second_supply_chat = false;
+                        scfg.custom_recovery_enabled = false;
+                    }
+                    let rem_second_en = st.config.module_enabled("kuudra_reminders", false)
+                        && st
+                            .config
+                            .setting_bool("kuudra_reminders", "second_supply_line", true);
+                    let RuntimeState {
+                        kuudra_supplies,
+                        kuudra_run,
+                        reminders,
+                        ..
+                    } = &mut *st;
+                    kuudra_supplies.detect_and_check_no_pre(
+                        pp,
+                        now_ms,
+                        &scfg,
+                        &mut kuudra_run.outbox,
+                        false,
+                    );
+                    if kuudra_supplies.evaluate_second_supply_alert(now_ms, alert_en) {
+                        second_supply_sound = true;
+                    }
+                    if let Some(mid) = kuudra_supplies.missing_pre_id
+                        && let Some(pile) = pile_from_no_pre_id(mid)
+                    {
+                        reminders.sync_external_missing_pile(
+                            kuudra_supplies.detected_pre,
+                            pile,
                             now_ms,
-                            &scfg,
-                            &mut kuudra_run.outbox,
-                            false,
+                            rem_second_en,
                         );
                     }
                 }
+                let hide_supply_title = sup_en
+                    && st
+                        .config
+                        .hud_pos(KUUDRA_PICKUP_BAR_HUD.id, KUUDRA_PICKUP_BAR_HUD.default_pos)
+                        .enabled
+                    && (live_supply_pct.is_some()
+                        || st.kuudra_supplies.smooth_pickup_ratio(now_ms).is_some());
+                self.kuudra_supplies_hide_title
+                    .store(hide_supply_title, Ordering::Release);
+            } else {
+                self.kuudra_supplies_hide_title
+                    .store(false, Ordering::Release);
             }
             if pearls_en && in_kuudra_area {
                 let tps = st.server_metrics.average_tps();
@@ -5433,12 +8181,13 @@ impl Hooks for Feet {
                 None
             };
             let pcmd_send = pcmd_send.or_else(|| st.kuudra_run.outbox.poll(now_ms));
+            let pearl_ready_sound = self.pending_pearl_ready_sound.swap(false, Ordering::AcqRel);
+            let pling_alert = second_supply_sound || pearl_ready_sound;
 
-            (rag_actions, pcmd_send, hit_actions, danger_sound, close_server_screen, shop_click_slot, loadout_click_slot, bob_sync, fb_sync)
+            (rag_actions, pcmd_send, hit_actions, danger_sound, pling_alert, close_server_screen, shop_click_slot, loadout_click_slot, fb_sync)
         };
 
         let (
-            ether_en,
             nav_en,
             corpse_path_en,
             route_en,
@@ -5459,7 +8208,6 @@ impl Hooks for Feet {
                     .setting_bool("vampire_slayer", "fix_sound_spam", true)
                 && st.location.is_current_area(&[Island::Rift]);
             (
-                st.config.module_enabled("etherwarp_aim", false),
                 st.config.module_enabled("navigation", false),
                 st.config.module_enabled("corpse_pathfinder", false),
                 st.config.module_enabled("route_guide", false),
@@ -5476,8 +8224,7 @@ impl Hooks for Feet {
         self.current_client_tick.store(tick_num, Ordering::Release);
         self.fix_vampire_sound_spam.store(fix_wither, Ordering::Release);
 
-        let any_p4 = ether_en
-            || nav_en
+        let any_p4 = nav_en
             || corpse_path_en
             || route_en
             || crux_en
@@ -5497,42 +8244,6 @@ impl Hooks for Feet {
                 .unwrap_or(false)
         } else {
             false
-        };
-
-        let ether_result = if playing && ether_en {
-            let only_sneak = self
-                .lock_state()
-                .config
-                .setting_bool("etherwarp_aim", "only_sneaking", true);
-            let sneaking = host
-                .local_player()
-                .and_then(|p| p.entity().is_shift_key_down(host))
-                .unwrap_or(false);
-            if (!only_sneak || sneaking)
-                && let Some(range) = host
-                    .local_held_stack(Hand::Main)
-                    .and_then(|s| etherwarp_range(&s))
-                && let Some(cam) = host.camera()
-                && let Some(level) = host.client_session().client_level()
-            {
-                let eye = [
-                    cam.position[0],
-                    cam.position[1] + f64::from(cam.eye_height),
-                    cam.position[2],
-                ];
-                etherwarp_aim::raycast_etherwarp(eye, cam.yaw, cam.pitch, range, |pos| {
-                    let Some(bk) = level.block(host, pos) else {
-                        return etherwarp_aim::BlockKind::Passable;
-                    };
-                    let id = bk.id(host);
-                    let has_col = !host.block_collision(pos).is_empty();
-                    etherwarp_aim::classify_block_id(&id, has_col)
-                })
-            } else {
-                None
-            }
-        } else {
-            None
         };
 
         let crux_update = if playing && crux_en && tick_num.is_multiple_of(40) {
@@ -5903,7 +8614,6 @@ impl Hooks for Feet {
             st.ensure_loaded(files);
             st.last_player_pos = p4_player_pos;
             st.last_player_on_ground = p4_on_ground;
-            st.etherwarp_hit = ether_result;
             if let Some(lines) = crux_update {
                 st.crux.lines = lines;
             }
@@ -6122,8 +8832,30 @@ impl Hooks for Feet {
             let _ = host.chat_line(Text::literal(msg));
         }
 
+        if self.water_refresh_pending.swap(false, Ordering::AcqRel) {
+            host.refresh_biome_colors();
+        }
+        if self.lava_refresh_pending.swap(false, Ordering::AcqRel) {
+            host.refresh_render_visibility();
+        }
+        let local_id = if playing {
+            host.local_player().map_or(0, |p| p.entity().id())
+        } else {
+            0
+        };
+        let (water_changed, lava_vis_changed) = {
+            let mut st = self.lock_state();
+            self.sync_section11_caches_from_state(&mut st, local_id, true)
+        };
+        if water_changed {
+            host.refresh_biome_colors();
+        }
+        if lava_vis_changed {
+            host.refresh_render_visibility();
+        }
+
         if playing && !host.is_paused() {
-            let (peach_params, want_lava) = {
+            let peach_params = {
                 let mut st = self.lock_state();
                 let peach = if st.config.module_enabled("peach_blossom", false) {
                     let density = st
@@ -6143,15 +8875,7 @@ impl Hooks for Feet {
                 if peach.is_some() {
                     st.peach_rng.next_u64();
                 }
-                let lava_cfg = LavaReplaceConfig {
-                    enabled: st.config.module_enabled("lava_replacement", false),
-                    everywhere: st.config.setting_bool("lava_replacement", "everywhere", true),
-                    in_kuudra: st.config.setting_bool("lava_replacement", "in_kuudra", false),
-                    in_dungeons: st.config.setting_bool("lava_replacement", "in_dungeons", false),
-                    in_crimson: st.config.setting_bool("lava_replacement", "in_crimson", false),
-                };
-                let want = lava_replacement::should_replace(&lava_cfg, st.location.current_area);
-                (peach, want)
+                peach
             };
             if let Some((density, radius, height, mut rng)) = peach_params
                 && let Some(key) = *self
@@ -6165,8 +8889,22 @@ impl Hooks for Feet {
                     let _ = host.add_particle(&opts, pos, [0.0, 0.0, 0.0]);
                 }
             }
-            if self.lava_active.swap(want_lava, Ordering::AcqRel) != want_lava {
-                host.refresh_render_visibility();
+        }
+
+        if playing {
+            let sound_logs: Vec<String> = {
+                let mut q = self
+                    .sound_log_queue
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                if q.is_empty() {
+                    Vec::new()
+                } else {
+                    std::mem::take(&mut *q)
+                }
+            };
+            for line in sound_logs {
+                let _ = host.chat_line(Text::literal(line));
             }
         }
 
@@ -6178,29 +8916,17 @@ impl Hooks for Feet {
                 0,
             );
         }
+        if pling_alert {
+            let _ = host.play_local_sound(
+                &SoundPlay::ui("minecraft:block.note_block.pling").with_pitch(1.5),
+                0,
+            );
+        }
         if let Some(cmd) = pcmd_send {
             let _ = host.send_chat(&cmd);
         }
         if close_server_screen {
             let _ = host.close_screen();
-        }
-        if let Some((enable, desired)) = bob_sync {
-            if enable {
-                let mut st = self.lock_state();
-                if st.saved_view_bobbing.is_none() {
-                    st.saved_view_bobbing = Some(host.graphics_options().view_bobbing);
-                }
-                drop(st);
-                let _ = host.set_client_option(
-                    ClientOption::ViewBobbing,
-                    ClientOptionValue::Bool(desired),
-                );
-            } else if let Some(prev) = self.lock_state().saved_view_bobbing.take() {
-                let _ = host.set_client_option(
-                    ClientOption::ViewBobbing,
-                    ClientOptionValue::Bool(prev),
-                );
-            }
         }
         if let Some((enable, max_b)) = fb_sync {
             if enable {
@@ -6312,19 +9038,33 @@ impl Hooks for Feet {
         }
         if let Some((target, ticks_left)) = pending_open {
             let files = host.config_files();
+            let worn_keys = if target == ActiveScreen::DyePreview {
+                Some(read_worn_dye_keys(host))
+            } else {
+                None
+            };
             {
                 let mut st = self.lock_state();
                 st.ensure_loaded(files);
                 if target == ActiveScreen::ClickGui {
                     st.sync_registered_keybinds_from_host(host);
                 }
+                if let Some(keys) = worn_keys {
+                    st.dye_preview.open_with_worn(keys);
+                }
                 st.active_screen = target;
+                if target == ActiveScreen::DyePreview {
+                    sync_dye_preview_live(&st.config, &st.dye_preview, true);
+                }
             }
             if host.mod_screen_open(MOD_ID) {
                 self.lock_state().pending_open = None;
             } else {
                 let mut st = self.lock_state();
                 st.active_screen = ActiveScreen::None;
+                if target == ActiveScreen::DyePreview {
+                    sync_dye_preview_live(&st.config, &st.dye_preview, false);
+                }
                 st.pending_open = (ticks_left > 1).then_some((target, ticks_left - 1));
             }
         }
@@ -6332,13 +9072,16 @@ impl Hooks for Feet {
 
     fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
         let now_ms = host.millis();
+        DYE_PREVIEW_NOW_MS.store(now_ms, Ordering::Relaxed);
         let files = host.config_files();
         let mut st = self.lock_state();
         if st.active_screen == ActiveScreen::HudEditor && host.mod_screen() == Some(MOD_ID) {
             return;
         }
         st.ensure_loaded(files);
-        hud::render_huds(event.draw, &st.config);
+        if !self.section11_synced_once.load(Ordering::Acquire) {
+            self.sync_section11_and_queue_refresh(&mut st, 0);
+        }
 
         if st.config.module_enabled("cps_counter", false) {
             let show_max = st.config.setting_bool("cps_counter", "show_max", true);
@@ -6413,9 +9156,30 @@ impl Hooks for Feet {
             }
         }
 
-        if st.config.module_enabled("kuudra_supplies", false)
-            && st.location.is_current_area(&[Island::Kuudra])
+        let sup_hud_en = st.config.module_enabled("kuudra_supplies", false);
+        let pearls_hud_en = st.config.module_enabled("kuudra_pearls", false);
+        let in_kuudra_hud = st.location.is_current_area(&[Island::Kuudra]);
+        let mut drew_second_supply_alert = false;
+        if (sup_hud_en || pearls_hud_en)
+            && in_kuudra_hud
+            && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Supplies
+            && st
+                .config
+                .setting_bool("kuudra_supplies", "second_supply_alert", true)
+            && let Some((t, s, col)) = st.kuudra_supplies.active_second_supply_callout(now_ms)
         {
+            hud::render_callout_hud(
+                event.draw,
+                &KUUDRA_SUPPLY_ALERT_HUD,
+                &st.config,
+                t,
+                s,
+                col,
+            );
+            drew_second_supply_alert = true;
+        }
+
+        if sup_hud_en && in_kuudra_hud {
             if st
                 .config
                 .setting_bool("kuudra_supplies", "progress_hud", true)
@@ -6436,13 +9200,18 @@ impl Hooks for Feet {
                 && let Some(pp) = st.last_player_pos
             {
                 let ranked = st.kuudra_supplies.crate_priority_order(pp);
-                if !ranked.is_empty() {
-                    let lines: Vec<String> = ranked
+                let mut lines: Vec<String> = Vec::new();
+                if let Some(dest) = st.kuudra_supplies.second_supply_dest {
+                    lines.push(format!("2nd: GO {dest}"));
+                }
+                lines.extend(
+                    ranked
                         .iter()
                         .take(3)
                         .enumerate()
-                        .map(|(rank, (_, d))| format!("#{} Crate ({d:.0}m)", rank + 1))
-                        .collect();
+                        .map(|(rank, (_, d))| format!("#{} Crate ({d:.0}m)", rank + 1)),
+                );
+                if !lines.is_empty() {
                     hud::render_lines_hud(
                         event.draw,
                         &KUUDRA_CRATE_PRIORITY_HUD,
@@ -6453,17 +9222,32 @@ impl Hooks for Feet {
                     );
                 }
             }
-            if st
-                .config
-                .setting_bool("kuudra_supplies", "smooth_pickup", true)
-                && let Some(ratio) = st.kuudra_supplies.smooth_pickup_ratio(now_ms)
-            {
-                let filled = (ratio * 10.0).round() as usize;
+            if let Some((ratio, exact_pct)) = st.kuudra_supplies.smooth_pickup_ratio(now_ms) {
+                let smooth = st
+                    .config
+                    .setting_bool("kuudra_supplies", "smooth_pickup", true);
+                let disp_ratio = if smooth {
+                    ratio
+                } else {
+                    (exact_pct as f32 / 100.0).clamp(0.0, 1.0)
+                };
+                let disp_pct = if smooth {
+                    (disp_ratio * 100.0).round() as u32
+                } else {
+                    exact_pct
+                };
+                let filled = (disp_ratio * 20.0).round() as usize;
+                let bar_color = if disp_ratio < 0.30 {
+                    0xFFFF_5555
+                } else if disp_ratio < 0.65 {
+                    0xFFFF_AA00
+                } else {
+                    0xFF55_FF55
+                };
                 let bar = format!(
-                    "Pickup [{}{}] {:.0}%",
-                    "█".repeat(filled),
-                    "░".repeat(10 - filled),
-                    ratio * 100.0
+                    "Pickup [{}{}] {disp_pct}%",
+                    "█".repeat(filled.min(20)),
+                    "░".repeat(20usize.saturating_sub(filled))
                 );
                 hud::render_lines_hud(
                     event.draw,
@@ -6471,54 +9255,58 @@ impl Hooks for Feet {
                     &st.config,
                     &[bar],
                     Some(0x8810_1216),
-                    0xFF55_FF55,
+                    bar_color,
                 );
             }
-            if let Some((t, s, col)) = st.kuudra_supplies.active_alert(now_ms) {
-                hud::render_callout_hud(
-                    event.draw,
-                    &KUUDRA_SUPPLY_ALERT_HUD,
-                    &st.config,
-                    t,
-                    s,
-                    col,
-                );
-            } else if let Some(pp) = st.last_player_pos {
-                if st
-                    .config
-                    .setting_bool("kuudra_supplies", "tentacle_warn", true)
-                    && let Some(d) = st.kuudra_supplies.tentacle_danger(pp, now_ms)
-                {
+            if !drew_second_supply_alert {
+                if let Some((t, s, col)) = st.kuudra_supplies.active_alert(now_ms) {
                     hud::render_callout_hud(
                         event.draw,
                         &KUUDRA_SUPPLY_ALERT_HUD,
                         &st.config,
-                        "TENTACLE RANGE!",
-                        &format!("{d:.1}m away"),
-                        0xFF5555,
+                        t,
+                        s,
+                        col,
                     );
-                } else if st
-                    .config
-                    .setting_bool("kuudra_supplies", "giant_hitbox", true)
-                    && st.kuudra_supplies.giant_pull_warning(pp)
-                {
-                    hud::render_callout_hud(
-                        event.draw,
-                        &KUUDRA_SUPPLY_ALERT_HUD,
-                        &st.config,
-                        "GIANT PULL!",
-                        "Inside giant radius",
-                        0xFFAA00,
-                    );
+                } else if let Some(pp) = st.last_player_pos {
+                    if st
+                        .config
+                        .setting_bool("kuudra_supplies", "tentacle_warn", true)
+                        && let Some(d) = st.kuudra_supplies.tentacle_danger(pp, now_ms)
+                    {
+                        hud::render_callout_hud(
+                            event.draw,
+                            &KUUDRA_SUPPLY_ALERT_HUD,
+                            &st.config,
+                            "TENTACLE RANGE!",
+                            &format!("{d:.1}m away"),
+                            0xFF5555,
+                        );
+                    } else if st
+                        .config
+                        .setting_bool("kuudra_supplies", "giant_hitbox", true)
+                        && st.kuudra_supplies.giant_pull_warning(pp)
+                    {
+                        hud::render_callout_hud(
+                            event.draw,
+                            &KUUDRA_SUPPLY_ALERT_HUD,
+                            &st.config,
+                            "GIANT PULL!",
+                            "Inside giant radius",
+                            0xFFAA00,
+                        );
+                    }
                 }
             }
         }
 
-        if st.config.module_enabled("kuudra_pearls", false)
-            && st.location.is_current_area(&[Island::Kuudra])
+        if pearls_hud_en
+            && in_kuudra_hud
             && st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Supplies
         {
-            let lines = st.kuudra_pearls.hud_lines(&[], now_ms);
+            let lines = st
+                .kuudra_pearls
+                .hud_lines(&st.kuudra_pearl_markers, now_ms);
             if !lines.is_empty() {
                 hud::render_lines_hud(
                     event.draw,
@@ -6534,7 +9322,9 @@ impl Hooks for Feet {
         if st.config.module_enabled("kuudra_build", false)
             && st.location.is_current_area(&[Island::Kuudra])
         {
-            if st.config.setting_bool("kuudra_build", "build_hud", true) {
+            if st.kuudra_run.phase == features::kuudra::state::KuudraPhase::Build
+                && st.config.setting_bool("kuudra_build", "build_hud", true)
+            {
                 let lines = st.kuudra_build.hud_lines();
                 hud::render_lines_hud(
                     event.draw,
@@ -6836,12 +9626,17 @@ impl Hooks for Feet {
             }
         }
 
-        if st.config.module_enabled("etherwarp_aim", false)
-            && st.config.setting_bool("etherwarp_aim", "hud_dot", false)
-            && let Some(hit) = st.etherwarp_hit
-        {
-            let show_fail = st.config.setting_bool("etherwarp_aim", "show_fail", true);
-            if (hit.valid || show_fail)
+        if self.etherwarp_active.load(Ordering::Acquire) {
+            let ew_cfg = *self
+                .etherwarp_cfg
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if ew_cfg.hud_dot
+                && let Some(hit) = *self
+                    .etherwarp_frame_hit
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                && (hit.valid || ew_cfg.show_fail)
                 && let Some(ndc) = host.project([
                     f64::from(hit.pos[0]) + 0.5,
                     f64::from(hit.pos[1]) + 0.5,
@@ -6851,12 +9646,15 @@ impl Hooks for Feet {
                 let [w, h] = event.draw.size();
                 let sx = (ndc[0] + 1.0) * 0.5 * w;
                 let sy = (1.0 - ndc[1]) * 0.5 * h;
-                let sz = st
-                    .config
-                    .setting_number("etherwarp_aim", "dot_size", 2.0, 12.0, 4.0)
-                    as f32;
-                let color = if hit.valid { 0xFF55_FF55 } else { 0xFFFF_5555 };
-                event.draw.fill([sx - sz * 0.5, sy - sz * 0.5, sz, sz], color);
+                let sz = ew_cfg.dot_size.clamp(2.0, 12.0) as f32;
+                let rgb = if hit.valid {
+                    etherwarp_aim::resolve_valid_rgb(ew_cfg.valid_color, now_ms as i64)
+                } else {
+                    etherwarp_aim::resolve_invalid_rgb(ew_cfg.invalid_color)
+                };
+                event
+                    .draw
+                    .fill([sx - sz * 0.5, sy - sz * 0.5, sz, sz], 0xFF00_0000 | rgb);
             }
         }
 
@@ -7195,7 +9993,7 @@ impl Hooks for Feet {
         host: &dyn ClientHost,
         event: &mut ScreenExclusionAreasEvent<'_>,
     ) {
-        if host.mod_screen().is_some() || host.screen_title().is_none() {
+        if host.mod_screen().is_some() {
             return;
         }
         let st = self.lock_state();
@@ -7477,6 +10275,7 @@ impl Hooks for Feet {
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if host.mod_screen() != Some(MOD_ID) {
             let now_ms = host.millis();
+            DYE_PREVIEW_NOW_MS.store(now_ms, Ordering::Relaxed);
             if event.screen.id == "chat" {
                 let banner = {
                     let st = self.lock_state();
@@ -7532,10 +10331,216 @@ impl Hooks for Feet {
                 }
             }
 
+            if list_en && event.screen.id == "inventory" && host.screen_menu().is_some() {
+                let (show_in_chests, max_cols, search_inv, price_on_hover, pet_prices) = {
+                    let st = self.lock_state();
+                    (
+                        st.config.setting_bool("item_list", "show_in_chests", true),
+                        st.config
+                            .setting_number("item_list", "columns", 0.0, 20.0, 0.0)
+                            .round() as usize,
+                        st.config.setting_bool("item_list", "search_inventory", true),
+                        st.config.setting_bool("item_list", "price_on_hover", true),
+                        st.config.setting_bool("item_list", "pet_prices", true),
+                    )
+                };
+                let is_inv = (event.screen.menu.is_none() && title_opt.is_none())
+                    || title_opt.as_deref().is_some_and(|t| {
+                        t.eq_ignore_ascii_case("Crafting") || t.eq_ignore_ascii_case("Inventory")
+                    });
+                if is_inv || show_in_chests {
+                    let menu_boxes = host.screen_menu().and_then(|m| m.slot_boxes(host));
+                    let container_right_x = menu_boxes
+                        .as_deref()
+                        .and_then(|boxes| {
+                            boxes
+                                .iter()
+                                .filter_map(|b| b.map(|r| r[0] + r[2] + 8.0))
+                                .reduce(f32::max)
+                        })
+                        .unwrap_or(screen_size[0] * 0.5 + 88.0);
+
+                    let mut hovered_tooltip: Option<Vec<Text>> = None;
+                    let mut st = self.lock_state();
+                    if st.prices.bazaar.is_empty() && st.prices.lowest_bins.is_empty() {
+                        let RuntimeState {
+                            prices, http_queue, ..
+                        } = &mut *st;
+                        prices.request_refresh(now_ms, false, http_queue);
+                    }
+                    let RuntimeState {
+                        item_list,
+                        item_stacks,
+                        prices,
+                        ..
+                    } = &mut *st;
+                    item_list.ensure_catalog(prices);
+
+                    if let Some(layout) =
+                        item_list::compute_layout(screen_size, container_right_x, max_cols)
+                    {
+                        item_list.last_layout = Some(layout);
+                        item_list.last_panel_rect = Some(layout.panel_rect);
+                        item_list.last_header_rect = Some(layout.header_rect);
+                        item_list.last_search_rect = Some(layout.search_rect);
+
+                        let filtered_len = item_list.filtered_len();
+                        let per_page = layout.per_page();
+                        let pages = item_list.page_count(per_page);
+                        if item_list.page >= pages {
+                            item_list.page = pages - 1;
+                        }
+                        let page = item_list.page;
+
+                        event.draw.fill(layout.panel_rect, 0xBB10_1216);
+                        let header = format!("< {}/{} >  {}", page + 1, pages, filtered_len);
+                        event.draw.text_scaled(
+                            &header,
+                            [layout.header_rect[0] + 1.0, layout.header_rect[1] + 1.0],
+                            0xFFDD_DDFF,
+                            true,
+                            0.85,
+                        );
+
+                        let [sx, sy, sw, sh] = layout.search_rect;
+                        if search_inv {
+                            event
+                                .draw
+                                .fill([sx - 1.0, sy - 1.0, sw + 2.0, sh + 2.0], 0xFFFF_FF55);
+                        }
+                        event.draw.fill(
+                            layout.search_rect,
+                            if item_list.search_focused {
+                                0xFF28_2C40
+                            } else {
+                                0xFF1A_1C28
+                            },
+                        );
+                        let s_txt = if item_list.query.is_empty() {
+                            "Search / calc..."
+                        } else {
+                            item_list.query.as_str()
+                        };
+                        let avail_s = (sw - 6.0).max(16.0);
+                        let shown_s = if event.draw.text_width(s_txt) * 0.8 > avail_s {
+                            let mut s = s_txt.to_owned();
+                            while !s.is_empty() && event.draw.text_width(&s) * 0.8 > avail_s {
+                                s.remove(0);
+                            }
+                            s
+                        } else {
+                            s_txt.to_owned()
+                        };
+                        event.draw.text_scaled(
+                            &shown_s,
+                            [sx + 3.0, sy + 4.0],
+                            if item_list.query.is_empty() {
+                                0xFF88_8899
+                            } else {
+                                0xFFFF_FFFF
+                            },
+                            true,
+                            0.8,
+                        );
+
+                        if let Some(calc) = item_list.calc_preview() {
+                            let cy = sy - 11.0;
+                            let cw = event.draw.text_width(&calc) * 0.85 + 4.0;
+                            event.draw.fill([sx, cy - 1.0, cw, 10.0], 0xC000_0000);
+                            event
+                                .draw
+                                .text_scaled(&calc, [sx + 2.0, cy], 0xFF55_FF55, true, 0.85);
+                        }
+
+                        if filtered_len == 0 {
+                            event.draw.text_scaled(
+                                "No matches",
+                                [layout.grid_rect[0] + 2.0, layout.grid_rect[1] + 4.0],
+                                0xFFFF_5555,
+                                true,
+                                0.8,
+                            );
+                        } else {
+                            let start = page * per_page;
+                            let indices = item_list.filtered_indices();
+                            let hovered_idx = layout.index_at(mouse, page, indices.len());
+                            for (slot_i, &cat_idx) in
+                                indices.iter().skip(start).take(per_page).enumerate()
+                            {
+                                let entry = &item_list.catalog[cat_idx];
+                                let [cx, cy] = layout.cell_pos(slot_i);
+                                let icon_at = [cx + 1.0, cy + 1.0];
+                                let drawn = if let Some(stack) =
+                                    item_stacks.get_or_build(host, entry)
+                                {
+                                    event.draw.item_stack(stack, icon_at, 16.0)
+                                } else {
+                                    false
+                                };
+                                if !drawn
+                                    && let Some(fb) =
+                                        item_stacks.store_fallback(host, &entry.id, &entry.mc_item)
+                                {
+                                    let _ = event.draw.item_stack(&fb, icon_at, 16.0);
+                                }
+                                if hovered_idx == Some(start + slot_i) {
+                                    event.draw.fill([cx + 1.0, cy + 1.0, 16.0, 16.0], 0x80FF_FFFF);
+                                    let legacy_lines = item_list::tooltip_legacy_lines(
+                                        entry,
+                                        prices,
+                                        price_on_hover,
+                                        pet_prices,
+                                    );
+                                    hovered_tooltip = Some(
+                                        legacy_lines
+                                            .iter()
+                                            .map(|l| legacy_to_text(l))
+                                            .collect(),
+                                    );
+                                }
+                            }
+                        }
+
+                        if search_inv
+                            && !item_list.parsed_query.is_empty()
+                            && let Some(menu) = host.screen_menu()
+                            && let Some(boxes) = menu_boxes
+                        {
+                            for (idx, box_opt) in boxes.iter().enumerate() {
+                                let Some(rect) = box_opt else { continue };
+                                let Some(Some(stack)) = menu.slot(host, idx) else {
+                                    continue;
+                                };
+                                let h = item_hover_name_plain(&stack, host);
+                                let lore = item_lore_plain(&stack, host);
+                                let id = skyblock_item_id(&stack).unwrap_or_default();
+                                if !item_list::matches_stack_search(
+                                    &h,
+                                    &lore,
+                                    &id,
+                                    &item_list.parsed_query,
+                                ) {
+                                    event.draw.fill(*rect, 0xAA00_0000);
+                                }
+                            }
+                        }
+
+                        if let Some(lines) = hovered_tooltip {
+                            let _ = event.draw.gui_tooltip(&lines, mouse);
+                        }
+                    } else {
+                        item_list.clear_layout();
+                    }
+                } else {
+                    self.lock_state().item_list.clear_layout();
+                }
+            } else {
+                self.lock_state().item_list.clear_layout();
+            }
+
             let Some(title) = title_opt else {
                 let mut st = self.lock_state();
                 st.magical_power.on_screen_closed();
-                st.item_list.clear_layout();
                 st.timecharm.last_panel_rect = None;
                 return;
             };
@@ -7972,211 +10977,6 @@ impl Hooks for Feet {
                 self.lock_state().magical_power.on_screen_closed();
             }
 
-            if list_en {
-                let (show_in_chests, max_cols, search_inv, price_on_hover, pet_prices) = {
-                    let st = self.lock_state();
-                    (
-                        st.config.setting_bool("item_list", "show_in_chests", true),
-                        st.config
-                            .setting_number("item_list", "columns", 0.0, 20.0, 0.0)
-                            .round() as usize,
-                        st.config.setting_bool("item_list", "search_inventory", true),
-                        st.config.setting_bool("item_list", "price_on_hover", true),
-                        st.config.setting_bool("item_list", "pet_prices", true),
-                    )
-                };
-                let is_inv = title.eq_ignore_ascii_case("Crafting")
-                    || title.eq_ignore_ascii_case("Inventory");
-                if is_inv || show_in_chests {
-                    let menu_boxes = host.screen_menu().and_then(|m| m.slot_boxes(host));
-                    let container_right_x = menu_boxes
-                        .as_deref()
-                        .and_then(|boxes| {
-                            boxes
-                                .iter()
-                                .filter_map(|b| b.map(|r| r[0] + r[2] + 8.0))
-                                .reduce(f32::max)
-                        })
-                        .unwrap_or(screen_size[0] * 0.5 + 88.0);
-
-                    let mut hovered_tooltip: Option<Vec<Text>> = None;
-                    let mut st = self.lock_state();
-                    if st.prices.bazaar.is_empty() && st.prices.lowest_bins.is_empty() {
-                        let RuntimeState {
-                            prices, http_queue, ..
-                        } = &mut *st;
-                        prices.request_refresh(now_ms, false, http_queue);
-                    }
-                    let RuntimeState {
-                        item_list,
-                        item_stacks,
-                        prices,
-                        ..
-                    } = &mut *st;
-                    item_list.ensure_catalog(prices);
-
-                    if let Some(layout) =
-                        item_list::compute_layout(screen_size, container_right_x, max_cols)
-                    {
-                        item_list.last_layout = Some(layout);
-                        item_list.last_panel_rect = Some(layout.panel_rect);
-                        item_list.last_header_rect = Some(layout.header_rect);
-                        item_list.last_search_rect = Some(layout.search_rect);
-
-                        let filtered_len = item_list.filtered_len();
-                        let per_page = layout.per_page();
-                        let pages = item_list.page_count(per_page);
-                        if item_list.page >= pages {
-                            item_list.page = pages - 1;
-                        }
-                        let page = item_list.page;
-
-                        event.draw.fill(layout.panel_rect, 0xBB10_1216);
-                        let header = format!("< {}/{} >  {}", page + 1, pages, filtered_len);
-                        event.draw.text_scaled(
-                            &header,
-                            [layout.header_rect[0] + 1.0, layout.header_rect[1] + 1.0],
-                            0xFFDD_DDFF,
-                            true,
-                            0.85,
-                        );
-
-                        let [sx, sy, sw, sh] = layout.search_rect;
-                        if search_inv {
-                            event
-                                .draw
-                                .fill([sx - 1.0, sy - 1.0, sw + 2.0, sh + 2.0], 0xFFFF_FF55);
-                        }
-                        event.draw.fill(
-                            layout.search_rect,
-                            if item_list.search_focused {
-                                0xFF28_2C40
-                            } else {
-                                0xFF1A_1C28
-                            },
-                        );
-                        let s_txt = if item_list.query.is_empty() {
-                            "Search / calc..."
-                        } else {
-                            item_list.query.as_str()
-                        };
-                        let avail_s = (sw - 6.0).max(16.0);
-                        let shown_s = if event.draw.text_width(s_txt) * 0.8 > avail_s {
-                            let mut s = s_txt.to_owned();
-                            while !s.is_empty() && event.draw.text_width(&s) * 0.8 > avail_s {
-                                s.remove(0);
-                            }
-                            s
-                        } else {
-                            s_txt.to_owned()
-                        };
-                        event.draw.text_scaled(
-                            &shown_s,
-                            [sx + 3.0, sy + 4.0],
-                            if item_list.query.is_empty() {
-                                0xFF88_8899
-                            } else {
-                                0xFFFF_FFFF
-                            },
-                            true,
-                            0.8,
-                        );
-
-                        if let Some(calc) = item_list.calc_preview() {
-                            let cy = sy - 11.0;
-                            let cw = event.draw.text_width(&calc) * 0.85 + 4.0;
-                            event.draw.fill([sx, cy - 1.0, cw, 10.0], 0xC000_0000);
-                            event
-                                .draw
-                                .text_scaled(&calc, [sx + 2.0, cy], 0xFF55_FF55, true, 0.85);
-                        }
-
-                        if filtered_len == 0 {
-                            event.draw.text_scaled(
-                                "No matches",
-                                [layout.grid_rect[0] + 2.0, layout.grid_rect[1] + 4.0],
-                                0xFFFF_5555,
-                                true,
-                                0.8,
-                            );
-                        } else {
-                            let start = page * per_page;
-                            let indices = item_list.filtered_indices();
-                            let hovered_idx = layout.index_at(mouse, page, indices.len());
-                            for (slot_i, &cat_idx) in
-                                indices.iter().skip(start).take(per_page).enumerate()
-                            {
-                                let entry = &item_list.catalog[cat_idx];
-                                let [cx, cy] = layout.cell_pos(slot_i);
-                                let icon_at = [cx + 1.0, cy + 1.0];
-                                let drawn = if let Some(stack) =
-                                    item_stacks.get_or_build(host, entry)
-                                {
-                                    event.draw.item_stack(stack, icon_at, 16.0)
-                                } else {
-                                    false
-                                };
-                                if !drawn
-                                    && let Some(fb) =
-                                        item_stacks.store_fallback(host, &entry.id, &entry.mc_item)
-                                {
-                                    let _ = event.draw.item_stack(&fb, icon_at, 16.0);
-                                }
-                                if hovered_idx == Some(start + slot_i) {
-                                    event.draw.fill([cx + 1.0, cy + 1.0, 16.0, 16.0], 0x80FF_FFFF);
-                                    let legacy_lines = item_list::tooltip_legacy_lines(
-                                        entry,
-                                        prices,
-                                        price_on_hover,
-                                        pet_prices,
-                                    );
-                                    hovered_tooltip = Some(
-                                        legacy_lines
-                                            .iter()
-                                            .map(|l| legacy_to_text(l))
-                                            .collect(),
-                                    );
-                                }
-                            }
-                        }
-
-                        if search_inv
-                            && !item_list.parsed_query.is_empty()
-                            && let Some(menu) = host.screen_menu()
-                            && let Some(boxes) = menu_boxes
-                        {
-                            for (idx, box_opt) in boxes.iter().enumerate() {
-                                let Some(rect) = box_opt else { continue };
-                                let Some(Some(stack)) = menu.slot(host, idx) else {
-                                    continue;
-                                };
-                                let h = item_hover_name_plain(&stack, host);
-                                let lore = item_lore_plain(&stack, host);
-                                let id = skyblock_item_id(&stack).unwrap_or_default();
-                                if !item_list::matches_stack_search(
-                                    &h,
-                                    &lore,
-                                    &id,
-                                    &item_list.parsed_query,
-                                ) {
-                                    event.draw.fill(*rect, 0xAA00_0000);
-                                }
-                            }
-                        }
-
-                        if let Some(lines) = hovered_tooltip {
-                            let _ = event.draw.gui_tooltip(&lines, mouse);
-                        }
-                    } else {
-                        item_list.clear_layout();
-                    }
-                } else {
-                    self.lock_state().item_list.clear_layout();
-                }
-            } else {
-                self.lock_state().item_list.clear_layout();
-            }
-
             if tc_en
                 && (title.eq_ignore_ascii_case("Crafting")
                     || title.eq_ignore_ascii_case("Inventory")
@@ -8251,46 +11051,42 @@ impl Hooks for Feet {
                     st.last_hud_text_widths
                         .push(hud::max_preview_width(event.draw, spec.preview_text));
                 }
-                hud::render_hud_editor(event.draw, &st.config, &st.hud_editor, event.screen.mouse);
+                hud::render_hud_editor(
+                    event.draw,
+                    &st.config,
+                    &st.hud_editor,
+                    event.screen.mouse,
+                    host.millis(),
+                );
             }
             ActiveScreen::DyePreview => {
                 let screen = event.draw.size();
                 let layout = DyePreviewState::panel_layout(screen);
+                let accent = ui::accent_color(&st.config);
+                let mouse = event.screen.mouse;
                 let now_ms = host.millis();
+                DYE_PREVIEW_NOW_MS.store(now_ms, Ordering::Relaxed);
                 event.draw.fill([0.0, 0.0, screen[0], screen[1]], 0x7700_0000);
                 event.draw.fill(layout.panel, 0xEE14_1622);
+                event.draw.fill(layout.left_panel, 0xFF19_1B26);
                 event.draw.text(
                     "Dye Preview",
-                    [layout.panel[0] + 12.0, layout.panel[1] + 10.0],
-                    0xFFFF_FFFF,
+                    [layout.panel[0] + 10.0, layout.panel[1] + 9.0],
+                    accent,
                     true,
                 );
-                event.draw.fill(layout.search_box, 0xFF22_2536);
-                let q_txt = if st.dye_preview.search.is_empty() {
-                    "Search dyes..."
-                } else {
-                    st.dye_preview.search.as_str()
-                };
-                event.draw.text(
-                    q_txt,
-                    [layout.search_box[0] + 4.0, layout.search_box[1] + 5.0],
-                    0xFFDD_DDEE,
-                    true,
+                let close_hover = hud::point_in_rect(mouse, layout.close_btn);
+                event.draw.fill(
+                    layout.close_btn,
+                    if close_hover { 0xFFDC_2626 } else { 0xFF26_2A3B },
                 );
-                event.draw.fill(layout.clear_btn, 0xFF3A_3D52);
-                event.draw.text(
-                    "Clear",
-                    [layout.clear_btn[0] + 10.0, layout.clear_btn[1] + 5.0],
-                    0xFFFF_FFFF,
-                    true,
-                );
-                event.draw.fill(layout.close_btn, 0xFF7A_2E3B);
                 event.draw.text(
                     "X",
-                    [layout.close_btn[0] + 7.0, layout.close_btn[1] + 5.0],
+                    [layout.close_btn[0] + 6.0, layout.close_btn[1] + 4.0],
                     0xFFFF_FFFF,
                     true,
                 );
+
                 let slot_names = ["Helmet", "Chestplate", "Leggings", "Boots"];
                 let eq_slots = [
                     EquipmentSlot::Head,
@@ -8298,29 +11094,155 @@ impl Hooks for Feet {
                     EquipmentSlot::Legs,
                     EquipmentSlot::Feet,
                 ];
-                for (i, sname) in slot_names.iter().enumerate() {
+                for (i, eq_slot) in eq_slots.iter().enumerate() {
                     let tab = DyePreviewState::slot_tab_rect(&layout, i);
-                    let active = st.dye_preview.selected_slot == i;
+                    let active = st.dye_preview.apply_all || st.dye_preview.selected_slot == i;
                     event
                         .draw
-                        .fill(tab, if active { 0xFF6D_28D9 } else { 0xFF24_2738 });
-                    if let Some(stack) = host.local_equipment(eq_slots[i]) {
-                        let _ = event.draw.item_stack(&stack, [tab[0] + 3.0, tab[1] + 3.0], 16.0);
+                        .fill(tab, if active { accent } else { 0xFF2F_3447 });
+                    event.draw.fill(
+                        [tab[0] + 1.0, tab[1] + 1.0, tab[2] - 2.0, tab[3] - 2.0],
+                        0xFF24_2738,
+                    );
+                    if let Some(stack) = host.local_equipment(*eq_slot) {
+                        let _ = event
+                            .draw
+                            .item_stack(&stack, [tab[0] + 2.0, tab[1] + 2.0], 16.0);
                     }
+                }
+
+                let pb = layout.player_box;
+                event.draw.fill(
+                    [pb[0], pb[1], (pb[2] - pb[0]).max(1.0), (pb[3] - pb[1]).max(1.0)],
+                    0xFF10_121A,
+                );
+                if let Some(player) = host.local_player() {
+                    let view = GuiEntityView::new(pb, 36.0, 0.0625, GuiEntityLook::At(mouse));
+                    let _ = event.draw.entity(&GuiEntity::existing(player.entity()), view);
+                }
+
+                let info_y = pb[3] + 6.0;
+                let slot_label = if st.dye_preview.apply_all {
+                    "Full Set"
+                } else {
+                    slot_names[st.dye_preview.selected_slot.min(3)]
+                };
+                event.draw.text_scaled(
+                    slot_label,
+                    [layout.left_panel[0] + 6.0, info_y],
+                    0xFFA6_ACCD,
+                    true,
+                    0.85,
+                );
+                let picked_id = st.dye_preview.preview_picks[st.dye_preview.selected_slot].as_deref();
+                let picked_entry = picked_id.and_then(|id| st.dye_preview.dye_by_id(id));
+                let picked_name = picked_entry.map(|d| d.name.as_str()).unwrap_or("Own look");
+                event.draw.text_scaled(
+                    picked_name,
+                    [layout.left_panel[0] + 6.0, info_y + 11.0],
+                    0xFFFF_FFFF,
+                    true,
+                    0.8,
+                );
+                if let Some(entry) = picked_entry {
+                    let hex = format!("#{:06X}", entry.color_at(now_ms) & 0x00FF_FFFF);
                     event.draw.text_scaled(
-                        sname,
-                        [tab[0] + 22.0, tab[1] + 7.0],
-                        0xFFFF_FFFF,
+                        &hex,
+                        [layout.left_panel[0] + 6.0, info_y + 21.0],
+                        0xFF8C_92AB,
+                        false,
+                        0.78,
+                    );
+                }
+
+                let all_hover = hud::point_in_rect(mouse, layout.apply_all_btn);
+                event.draw.fill(
+                    layout.apply_all_btn,
+                    if st.dye_preview.apply_all {
+                        accent
+                    } else if all_hover {
+                        0xFF33_384F
+                    } else {
+                        0xFF26_2A3B
+                    },
+                );
+                let all_lbl = if st.dye_preview.apply_all {
+                    "Applying: Full Set"
+                } else {
+                    "Apply to Full Set"
+                };
+                event.draw.text_scaled(
+                    all_lbl,
+                    [layout.apply_all_btn[0] + 6.0, layout.apply_all_btn[1] + 4.0],
+                    0xFFFF_FFFF,
+                    true,
+                    0.8,
+                );
+
+                let clr_hover = hud::point_in_rect(mouse, layout.clear_btn);
+                event.draw.fill(
+                    layout.clear_btn,
+                    if clr_hover { 0xFF3A_3D52 } else { 0xFF26_2A3B },
+                );
+                let clr_lbl = if st.dye_preview.apply_all {
+                    "Reset Full Set"
+                } else {
+                    "Reset Slot"
+                };
+                event.draw.text_scaled(
+                    clr_lbl,
+                    [layout.clear_btn[0] + 6.0, layout.clear_btn[1] + 4.0],
+                    0xFFFF_FFFF,
+                    true,
+                    0.8,
+                );
+
+                event.draw.fill(layout.search_box, 0xFF10_121A);
+                event.draw.fill(
+                    [
+                        layout.search_box[0],
+                        layout.search_box[1] + layout.search_box[3] - 1.0,
+                        layout.search_box[2],
+                        1.0,
+                    ],
+                    if st.dye_preview.search_focused {
+                        accent
+                    } else {
+                        0xFF3A_3F54
+                    },
+                );
+                let (q_txt, q_col) = if st.dye_preview.search.is_empty() {
+                    ("Search dyes... (right-click to clear)", 0xFF7B_8199)
+                } else {
+                    (st.dye_preview.search.as_str(), 0xFFFF_FFFF)
+                };
+                event.draw.text_scaled(
+                    q_txt,
+                    [layout.search_box[0] + 4.0, layout.search_box[1] + 5.0],
+                    q_col,
+                    false,
+                    0.85,
+                );
+
+                let cols = ((layout.grid[2] / 92.0).floor() as usize).max(1);
+                let col_w = layout.grid[2] / cols as f32;
+                let row_h = 22.0;
+                let max_rows = ((layout.grid[3] / row_h).floor() as usize).max(1);
+                let dyes = st.dye_preview.filtered_dyes();
+                if dyes.is_empty() {
+                    let msg = if st.dye_preview.dyes.is_empty() {
+                        "Loading dyes..."
+                    } else {
+                        "No dyes match."
+                    };
+                    event.draw.text_scaled(
+                        msg,
+                        [layout.grid[0] + 4.0, layout.grid[1] + 6.0],
+                        0xFF8C_92AB,
                         true,
                         0.85,
                     );
                 }
-                let cols = ((layout.grid[2] / 88.0).floor() as usize).max(1);
-                let col_w = layout.grid[2] / cols as f32;
-                let row_h = 24.0;
-                let max_rows = ((layout.grid[3] / row_h).floor() as usize).max(1);
-                let dyes = st.dye_preview.filtered_dyes();
-                let picked = st.dye_preview.preview_picks[st.dye_preview.selected_slot].as_deref();
                 for (idx, dye) in dyes
                     .iter()
                     .skip(st.dye_preview.scroll * cols)
@@ -8331,17 +11253,31 @@ impl Hooks for Feet {
                     let c = idx % cols;
                     let x = layout.grid[0] + c as f32 * col_w;
                     let y = layout.grid[1] + r as f32 * row_h;
-                    let is_sel = picked == Some(dye.id.as_str());
+                    let is_sel = picked_id == Some(dye.id.as_str());
+                    let cell_rect = [x + 1.0, y + 1.0, col_w - 3.0, row_h - 3.0];
+                    let hovered = hud::point_in_rect(mouse, cell_rect);
                     event.draw.fill(
-                        [x + 1.0, y + 1.0, col_w - 3.0, row_h - 3.0],
-                        if is_sel { 0xFF4C_1D95 } else { 0xFF1F_2232 },
+                        cell_rect,
+                        if is_sel {
+                            accent
+                        } else if hovered {
+                            0xFF2B_2F45
+                        } else {
+                            0xFF1F_2232
+                        },
                     );
                     event
                         .draw
-                        .fill([x + 4.0, y + 4.0, 14.0, 14.0], dye.color_at(now_ms));
+                        .fill([x + 4.0, y + 4.0, 12.0, 12.0], dye.color_at(now_ms));
+                    let short_name = dye.name.strip_suffix(" Dye").unwrap_or(&dye.name);
+                    let label = if dye.is_animated() {
+                        format!("{short_name} *")
+                    } else {
+                        short_name.to_owned()
+                    };
                     event.draw.text_scaled(
-                        &dye.name,
-                        [x + 21.0, y + 7.0],
+                        &label,
+                        [x + 19.0, y + 6.0],
                         0xFFFF_FFFF,
                         true,
                         0.72,
@@ -8774,7 +11710,19 @@ impl Hooks for Feet {
                 if let Some(sr) = st.item_list.last_search_rect
                     && hud::point_in_rect(event.screen.mouse, sr)
                 {
-                    st.item_list.search_focused = true;
+                    let cur_si = st.config.setting_bool("item_list", "search_inventory", true);
+                    if let Some(next_si) =
+                        st.item_list.on_search_click(event.button, host.millis(), cur_si)
+                    {
+                        st.config.set_setting_preserving_default(
+                            "item_list",
+                            false,
+                            "search_inventory",
+                            SettingValue::Bool(next_si),
+                        );
+                        st.config_dirty = true;
+                        st.flush_if_dirty(host.config_files());
+                    }
                     return Flow::Cancel;
                 }
                 if let Some(hr) = st.item_list.last_header_rect
@@ -8849,7 +11797,18 @@ impl Hooks for Feet {
                         click_gui,
                     )
                 };
+                if matches!(action, UiAction::OpenDyePreview) {
+                    let worn_keys = read_worn_dye_keys(host);
+                    st.dye_preview.open_with_worn(worn_keys);
+                }
+                let sync_s11 = matches!(
+                    action,
+                    UiAction::DirtyConfig | UiAction::DirtyConfigAndSyncKeybind { .. }
+                );
                 st.apply_ui_action(action, files);
+                if sync_s11 {
+                    self.sync_section11_and_queue_refresh(&mut st, 0);
+                }
                 Flow::Cancel
             }
             ActiveScreen::HudEditor => {
@@ -8866,6 +11825,7 @@ impl Hooks for Feet {
                     config,
                     hud_editor,
                     last_hud_text_widths,
+                    host.millis(),
                 ) {
                     EditorAction::OpenClickGui => {
                         st.sync_registered_keybinds_from_host(host);
@@ -8883,32 +11843,12 @@ impl Hooks for Feet {
                 match st.dye_preview.on_mouse_down(screen, mouse, event.button) {
                     DyeUiAction::Close => st.pending_close = true,
                     DyeUiAction::Picked => {
+                        st.dye_preview.worn_keys = read_worn_dye_keys(host);
                         if st.config.setting_choice("dye_preview", "mode", 2, 0) == 1 {
-                            let eq = [
-                                EquipmentSlot::Head,
-                                EquipmentSlot::Chest,
-                                EquipmentSlot::Legs,
-                                EquipmentSlot::Feet,
-                            ];
-                            let slot = st.dye_preview.selected_slot;
-                            if let Some(stack) = host.local_equipment(eq[slot]) {
-                                let key = skyblock_custom_data_string(&stack, "uuid")
-                                    .or_else(|| skyblock_item_id(&stack).map(|id| format!("id:{id}")));
-                                if let Some(k) = key {
-                                    let picked = st.dye_preview.preview_picks[slot].clone();
-                                    match picked {
-                                        Some(d) => {
-                                            st.dye_preview.saved.insert(k, d);
-                                        }
-                                        None => {
-                                            st.dye_preview.saved.remove(&k);
-                                        }
-                                    }
-                                    st.dye_preview.dirty = true;
-                                    st.dye_preview.save_if_dirty(files);
-                                }
-                            }
+                            st.dye_preview.commit_picks_to_saved();
+                            st.dye_preview.save_if_dirty(files);
                         }
+                        sync_dye_preview_live(&st.config, &st.dye_preview, true);
                     }
                     DyeUiAction::None => {}
                 }
@@ -8925,12 +11865,19 @@ impl Hooks for Feet {
                         st.flush_if_dirty(files);
                     }
                     PackDisablerUiAction::AddHeldWhitelist => {
-                        if let Some(id) = host
-                            .local_held_stack(Hand::Main)
-                            .and_then(|s| skyblock_item_id(&s))
-                            && st.pack_disabler.add_whitelist(&id)
-                        {
-                            st.flush_if_dirty(files);
+                        if let Some(stack) = host.local_held_stack(Hand::Main) {
+                            let sb_id = skyblock_item_id(&stack);
+                            let wl_id = match sb_id.as_deref() {
+                                Some("RUNE") | Some("UNIQUE_RUNE") => {
+                                    skyblock_rune_whitelist_key(&stack).or(sb_id)
+                                }
+                                _ => sb_id,
+                            };
+                            if let Some(id) = wl_id
+                                && st.pack_disabler.add_whitelist(&id)
+                            {
+                                st.flush_if_dirty(files);
+                            }
                         }
                     }
                     PackDisablerUiAction::AddHeldReplace(kind) => {
@@ -8987,7 +11934,11 @@ impl Hooks for Feet {
         let mut st = self.lock_state();
         ui::on_mouse_up(&mut st.click_gui);
         hud::editor_mouse_up(&mut st.hud_editor);
+        let was_dirty = st.config_dirty;
         st.flush_if_dirty(files);
+        if was_dirty {
+            self.sync_section11_and_queue_refresh(&mut st, 0);
+        }
         Flow::Cancel
     }
 
@@ -9013,6 +11964,7 @@ impl Hooks for Feet {
                 if ui::on_mouse_drag(screen, mouse, event.button, config, key_shortcuts, click_gui)
                 {
                     st.config_dirty = true;
+                    self.sync_section11_and_queue_refresh(&mut st, 0);
                 }
                 Flow::Cancel
             }
@@ -9020,7 +11972,7 @@ impl Hooks for Feet {
                 let RuntimeState {
                     config, hud_editor, ..
                 } = &mut *st;
-                if hud::editor_mouse_drag(screen, mouse, event.button, config, hud_editor)
+                if hud::editor_mouse_drag(screen, mouse, event.button, config, hud_editor, host.millis())
                     == EditorAction::DirtyConfig
                 {
                     st.config_dirty = true;
@@ -9096,11 +12048,36 @@ impl Hooks for Feet {
         if st.active_screen == ActiveScreen::ClickGui {
             let screen = st.screen_size_or_rect(event.screen.rect);
             let RuntimeState {
+                config,
                 key_shortcuts,
                 click_gui,
                 ..
             } = &mut *st;
-            ui::on_scroll(screen, event.scroll[1], key_shortcuts, click_gui);
+            ui::on_scroll(screen, event.scroll[1], config, key_shortcuts, click_gui);
+            return Flow::Cancel;
+        }
+        if st.active_screen == ActiveScreen::HudEditor {
+            let screen = st.screen_size_or_rect(event.screen.rect);
+            let mouse = event.screen.mouse;
+            let RuntimeState {
+                config,
+                hud_editor,
+                last_hud_text_widths,
+                ..
+            } = &mut *st;
+            if hud::editor_mouse_scroll(
+                screen,
+                mouse,
+                event.scroll[1],
+                config,
+                hud_editor,
+                last_hud_text_widths,
+                host.millis(),
+            ) == EditorAction::DirtyConfig
+            {
+                st.config_dirty = true;
+                st.flush_if_dirty(host.config_files());
+            }
             return Flow::Cancel;
         }
         if st.active_screen == ActiveScreen::DyePreview {
@@ -9129,21 +12106,35 @@ impl Hooks for Feet {
                 return Flow::Cancel;
             }
             let mut st = self.lock_state();
-            if st.config.module_enabled("item_list", false) && st.item_list.search_focused {
+            if st.config.module_enabled("item_list", false)
+                && st.item_list.search_focused
+                && st.item_list.last_search_rect.is_some()
+            {
                 if event.key == "key.keyboard.backspace" {
                     let mut q = st.item_list.query.clone();
                     q.pop();
                     st.item_list.set_query(q);
                     return Flow::Cancel;
                 }
-                if event.key == "key.keyboard.escape"
-                    || event.key == "key.keyboard.enter"
-                    || event.key == "key.keyboard.kp.enter"
-                {
+                if event.key == "key.keyboard.escape" {
+                    let cur_si = st.config.setting_bool("item_list", "search_inventory", true);
+                    if let Some(next_si) = st.item_list.on_search_escape(cur_si) {
+                        st.config.set_setting_preserving_default(
+                            "item_list",
+                            false,
+                            "search_inventory",
+                            SettingValue::Bool(next_si),
+                        );
+                        st.config_dirty = true;
+                        st.flush_if_dirty(host.config_files());
+                    }
+                    return Flow::Cancel;
+                }
+                if event.key == "key.keyboard.enter" || event.key == "key.keyboard.kp.enter" {
                     st.item_list.search_focused = false;
                     return Flow::Cancel;
                 }
-                return Flow::Continue;
+                return Flow::Cancel;
             }
             let (loadout_matched, loadout_action) = if st
                 .config
@@ -9323,16 +12314,58 @@ impl Hooks for Feet {
                 ui::on_key(event.key, config, loadout_keybinds, key_shortcuts, click_gui)
             };
             if let Some(action) = handled {
+                let sync_s11 = matches!(
+                    action,
+                    UiAction::DirtyConfig | UiAction::DirtyConfigAndSyncKeybind { .. }
+                );
                 st.apply_ui_action(action, files);
+                if sync_s11 {
+                    self.sync_section11_and_queue_refresh(&mut st, 0);
+                }
                 return Flow::Cancel;
             }
         }
-        if st.active_screen == ActiveScreen::DyePreview
-            && st.dye_preview.search_focused
-            && event.key == "key.keyboard.backspace"
-        {
-            st.dye_preview.search.pop();
-            st.dye_preview.scroll = 0;
+        if st.active_screen == ActiveScreen::HudEditor {
+            let screen = st.screen_size_or_rect(event.screen.rect);
+            let mouse = event.screen.mouse;
+            let handled = {
+                let RuntimeState {
+                    config,
+                    hud_editor,
+                    last_hud_text_widths,
+                    ..
+                } = &mut *st;
+                hud::editor_key_down(
+                    event.key,
+                    screen,
+                    mouse,
+                    config,
+                    hud_editor,
+                    last_hud_text_widths,
+                    host.millis(),
+                )
+            };
+            if let Some(action) = handled {
+                if action == EditorAction::DirtyConfig {
+                    st.config_dirty = true;
+                    st.flush_if_dirty(files);
+                }
+                return Flow::Cancel;
+            }
+        }
+        if st.active_screen == ActiveScreen::DyePreview && st.dye_preview.search_focused {
+            if event.key == "key.keyboard.backspace" {
+                st.dye_preview.search.pop();
+                st.dye_preview.scroll = 0;
+                return Flow::Cancel;
+            }
+            if event.key == "key.keyboard.escape"
+                || event.key == "key.keyboard.enter"
+                || event.key == "key.keyboard.kp.enter"
+            {
+                st.dye_preview.search_focused = false;
+                return Flow::Cancel;
+            }
             return Flow::Cancel;
         }
         if st.active_screen == ActiveScreen::PackDisabler
@@ -9369,6 +12402,7 @@ impl Hooks for Feet {
             let mut st = self.lock_state();
             if st.config.module_enabled("item_list", false)
                 && st.item_list.search_focused
+                && st.item_list.last_search_rect.is_some()
                 && !event.c.is_control()
                 && st.item_list.query.len() < 96
             {
@@ -9434,6 +12468,11 @@ impl Hooks for Feet {
         }
         let files = host.config_files();
         let mut st = self.lock_state();
+        if st.active_screen == ActiveScreen::DyePreview
+            && st.config.setting_choice("dye_preview", "mode", 2, 0) == 1
+        {
+            st.dye_preview.commit_picks_to_saved();
+        }
         st.active_screen = ActiveScreen::None;
         st.pending_close = false;
         st.click_gui.search_focused = false;
@@ -9450,9 +12489,595 @@ impl Hooks for Feet {
         st.pack_disabler.focused_field = None;
         ui::on_mouse_up(&mut st.click_gui);
         hud::editor_mouse_up(&mut st.hud_editor);
+        st.hud_editor.selected = None;
         st.flush_if_dirty(files);
     }
 }
 
 #[cfg(test)]
 mod comment_ratchet_test;
+
+#[cfg(test)]
+mod hook_integration_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct MockWorldDraw {
+        lines: usize,
+        quads: usize,
+    }
+
+    impl WorldDrawContext for MockWorldDraw {
+        fn lines(&mut self, lines: &[mod_api::WorldLine]) -> Result<(), mod_api::DrawError> {
+            self.lines += lines.len();
+            Ok(())
+        }
+
+        fn quads(&mut self, quads: &[mod_api::WorldQuad]) -> Result<(), mod_api::DrawError> {
+            self.quads += quads.len();
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct MockDrawContext {
+        size: [f32; 2],
+        sprites: Vec<(String, i32, i32)>,
+        saw_gui_item: bool,
+        saw_gui_blit: bool,
+        item_stacks: usize,
+        texts: Vec<(String, [f32; 2])>,
+    }
+
+    impl DrawContext for MockDrawContext {
+        fn size(&self) -> [f32; 2] {
+            self.size
+        }
+
+        fn gui_paint(&mut self, draws: &[GuiDraw]) -> Result<(), mod_api::TextFormError> {
+            for d in draws {
+                match d {
+                    GuiDraw::Sprite { sprite, x, y, .. } => {
+                        self.sprites.push((sprite.to_string(), *x, *y));
+                    }
+                    GuiDraw::Item { .. } => self.saw_gui_item = true,
+                    GuiDraw::Blit { .. } => self.saw_gui_blit = true,
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+
+        fn item_stack(&mut self, _stack: &ItemStack, _at: [f32; 2], _size: f32) -> bool {
+            self.item_stacks += 1;
+            true
+        }
+
+        fn text(&mut self, text: &str, at: [f32; 2], _argb: u32, _shadow: bool) {
+            self.texts.push((text.to_string(), at));
+        }
+
+        fn text_width(&self, text: &str) -> f32 {
+            text.len() as f32 * 6.0
+        }
+    }
+
+    fn enable_module(cfg: &mut FeetConfig, id: &str) {
+        cfg.set_module_enabled(id, true);
+    }
+
+    fn set_bool(cfg: &mut FeetConfig, id: &str, key: &str, val: bool) {
+        cfg.set_setting_preserving_default(id, true, key, SettingValue::Bool(val));
+    }
+
+    fn set_num(cfg: &mut FeetConfig, id: &str, key: &str, val: f64) {
+        cfg.set_setting_preserving_default(id, true, key, SettingValue::Number(val));
+    }
+
+    fn set_choice(cfg: &mut FeetConfig, id: &str, key: &str, val: usize) {
+        cfg.set_setting_preserving_default(id, true, key, SettingValue::Choice(val));
+    }
+
+    #[test]
+    fn section11_caches_sync_while_not_playing_and_enable_all_modules() {
+        let feet = Feet::default();
+        let mut st = RuntimeState::default();
+        for id in [
+            "lava_replacement",
+            "viewmodel",
+            "camera_tweaks",
+            "time_dark_mode",
+            "block_overlay",
+            "dropped_items",
+            "player_visuals",
+            "nametag_hider",
+            "render_hiders",
+            "hud_hiders",
+            "loading_screen",
+            "arrow_hitboxes",
+            "sound_manager",
+        ] {
+            enable_module(&mut st.config, id);
+        }
+        set_bool(&mut st.config, "lava_replacement", "water_recolor", true);
+        set_num(&mut st.config, "viewmodel", "offset_x", 0.1);
+        set_choice(&mut st.config, "viewmodel", "swing_style", 3);
+        set_num(&mut st.config, "viewmodel", "item_alpha", 0.6);
+        set_bool(&mut st.config, "time_dark_mode", "clear_weather", true);
+        set_bool(&mut st.config, "time_dark_mode", "custom_gui_backdrop", true);
+        set_num(&mut st.config, "player_visuals", "player_scale", 0.5);
+        set_bool(&mut st.config, "nametag_hider", "hide_all_armor_stands", true);
+        set_bool(&mut st.config, "render_hiders", "hide_entity_fire", true);
+        set_bool(&mut st.config, "render_hiders", "hide_nausea", true);
+        set_bool(&mut st.config, "render_hiders", "hide_darkness", true);
+        set_bool(&mut st.config, "hud_hiders", "hide_offhand_slot", true);
+
+        let (water_changed, lava_changed) = feet.sync_section11_caches_from_state(&mut st, 42, false);
+        assert!(water_changed);
+        assert!(lava_changed);
+        assert!(feet.section11_synced_once.load(Ordering::Acquire));
+        assert!(feet.lava_active.load(Ordering::Acquire));
+        assert_ne!(feet.water_tint_packed.load(Ordering::Acquire), 0);
+        assert!(feet.viewmodel_active.load(Ordering::Acquire));
+        assert!(feet.camera_tweaks_active.load(Ordering::Acquire));
+        assert!(feet.time_dark_sky_active.load(Ordering::Acquire));
+        assert!(feet.time_dark_gui_active.load(Ordering::Acquire));
+        assert!(feet.block_overlay_active.load(Ordering::Acquire));
+        assert!(feet.dropped_items_active.load(Ordering::Acquire));
+        assert!(feet.player_visuals_active.load(Ordering::Acquire));
+        assert!(feet.player_scale_active.load(Ordering::Acquire));
+        assert_eq!(feet.local_player_entity_id.load(Ordering::Acquire), 42);
+        assert!(feet.nametag_hider_active.load(Ordering::Acquire));
+        assert!(feet.hud_hiders_status_active.load(Ordering::Acquire));
+        assert!(feet.hud_hiders_offhand_active.load(Ordering::Acquire));
+        assert!(feet.loading_screen_active.load(Ordering::Acquire));
+        assert!(feet.arrow_hitboxes_active.load(Ordering::Acquire));
+        assert!(feet.sound_manager_active.load(Ordering::Acquire));
+
+        let mask = feet.render_hiders_overlays.load(Ordering::Acquire);
+        assert_ne!(mask & render_hiders::OVERLAY_ENTITY_FIRE, 0);
+        assert_ne!(mask & render_hiders::OVERLAY_NAUSEA, 0);
+        assert_ne!(mask & render_hiders::OVERLAY_DARKNESS, 0);
+
+        let vm = *feet.viewmodel_cfg.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(vm.affect_empty_hand);
+        assert!(vm.anchor_pivot);
+        assert_eq!(vm.swing_style, 3);
+        assert!((vm.item_alpha - 0.6).abs() < 1e-6);
+
+        let (_, _) = feet.sync_section11_caches_from_state(&mut st, 0, false);
+        assert_eq!(feet.local_player_entity_id.load(Ordering::Acquire), 42);
+
+        set_choice(&mut st.config, "lava_replacement", "lava_color", 2);
+        let (_, pulsed_off) = feet.sync_section11_caches_from_state(&mut st, 0, false);
+        assert!(pulsed_off);
+        assert!(!feet.lava_active.load(Ordering::Acquire));
+        assert!(st.lava_remesh_pulse);
+
+        let (_, pulsed_on) = feet.sync_section11_caches_from_state(&mut st, 0, true);
+        assert!(pulsed_on);
+        assert!(feet.lava_active.load(Ordering::Acquire));
+        assert!(!st.lava_remesh_pulse);
+    }
+
+    #[test]
+    fn block_overlay_dropped_items_and_arrow_hitboxes_emit_world_geometry() {
+        let feet = Feet::default();
+        let mut st = RuntimeState::default();
+        enable_module(&mut st.config, "block_overlay");
+        set_choice(&mut st.config, "block_overlay", "style", 2);
+        enable_module(&mut st.config, "dropped_items");
+        set_bool(&mut st.config, "dropped_items", "fill_box", true);
+        enable_module(&mut st.config, "arrow_hitboxes");
+        set_bool(&mut st.config, "arrow_hitboxes", "filled", true);
+        feet.sync_section11_caches_from_state(&mut st, 0, false);
+
+        feet.frame_counter.store(5, Ordering::Release);
+        *feet.block_overlay_target.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(BlockOverlayFrameTarget {
+                seen_frame: 5,
+                boxes: vec![([0.0, 64.0, 0.0], [1.0, 65.0, 1.0])],
+            });
+        *feet.dropped_item_draws.lock().unwrap_or_else(|e| e.into_inner()) =
+            DroppedItemFrameDraws {
+                seen_frame: 5,
+                entries: vec![([2.0, 64.0, 2.0], 0x00FF_55FF, 1.2)],
+            };
+        *feet.arrow_frame_positions.lock().unwrap_or_else(|e| e.into_inner()) =
+            ArrowFramePositions {
+                seen_frame: 5,
+                positions: vec![[3.0, 65.0, 3.0]],
+            };
+
+        let mut mock = MockWorldDraw::default();
+        feet.draw_section11_world_overlays(&mut mock, Some([0.0, 64.0, 0.0]), 1_000);
+        assert_eq!(mock.lines, 36);
+        assert_eq!(mock.quads, 18);
+
+        feet.frame_counter.store(10, Ordering::Release);
+        let mut stale = MockWorldDraw::default();
+        feet.draw_section11_world_overlays(&mut stale, Some([0.0, 64.0, 0.0]), 1_000);
+        assert_eq!(stale.lines, 0);
+        assert_eq!(stale.quads, 0);
+    }
+
+    #[test]
+    fn viewmodel_applies_anchor_compensated_transform_and_custom_swing() {
+        let feet = Feet::default();
+        let mut st = RuntimeState::default();
+        enable_module(&mut st.config, "viewmodel");
+        set_num(&mut st.config, "viewmodel", "offset_x", 0.15);
+        set_num(&mut st.config, "viewmodel", "rot_yaw", 30.0);
+        set_num(&mut st.config, "viewmodel", "scale", 0.75);
+        set_bool(&mut st.config, "viewmodel", "no_equip_bob", true);
+        set_choice(&mut st.config, "viewmodel", "swing_style", 4);
+        set_num(&mut st.config, "viewmodel", "item_alpha", 0.5);
+        feet.sync_section11_caches_from_state(&mut st, 0, false);
+
+        let cfg = *feet.viewmodel_cfg.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(viewmodel::compute_hand_transform(&cfg, false, false, 0.4).is_some());
+        assert!(viewmodel::uses_custom_hand_draw(&cfg));
+        let pose = viewmodel::compute_custom_hand_pose(&cfg, false, 0.4, 0.5).unwrap();
+        assert!((pose.anchor[1] - (-0.52)).abs() < 1e-5);
+        assert!((pose.swing_rot_y_first - 225.0).abs() < 1e-3);
+        assert_eq!(pose.argb >> 24, 128);
+    }
+
+    #[test]
+    fn hotbar_without_offhand_paints_sprites_and_never_gui_draw_item() {
+        let mut draw = MockDrawContext {
+            size: [427.0, 240.0],
+            ..MockDrawContext::default()
+        };
+        let inv: Vec<Option<ItemStack>> = Vec::new();
+        Feet::draw_hotbar_without_offhand(&mut draw, &inv, 2);
+        assert!(!draw.saw_gui_item);
+        assert!(!draw.saw_gui_blit);
+        assert_eq!(draw.sprites.len(), 2);
+        assert_eq!(draw.sprites[0], ("hud/hotbar".to_string(), 122, 218));
+        assert_eq!(draw.sprites[1], ("hud/hotbar_selection".to_string(), 161, 217));
+        let layout = hud_hiders::build_hotbar_without_offhand(427, 240, 2);
+        for i in 1..9 {
+            assert_eq!(layout.item_slots[i].0 - layout.item_slots[i - 1].0, 20);
+            assert_eq!(layout.item_slots[i].1, 221);
+        }
+    }
+
+    #[test]
+    fn nametag_hider_hides_skyblock_armor_stand_mobs_and_keeps_npcs_and_stars() {
+        let feet = Feet::default();
+        let mut st = RuntimeState::default();
+        enable_module(&mut st.config, "nametag_hider");
+        set_bool(&mut st.config, "nametag_hider", "hide_mob_nametags", true);
+        feet.sync_section11_caches_from_state(&mut st, 0, false);
+
+        let cfg = *feet.nametag_hider_cfg.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(nametag_hider::should_hide_nametag(
+            &cfg,
+            "minecraft:armor_stand",
+            Some("§6[Lv100] §cZealot §a13k/13k❤")
+        ));
+        assert!(!nametag_hider::should_hide_nametag(
+            &cfg,
+            "minecraft:armor_stand",
+            Some("§e[NPC] Elle")
+        ));
+        assert!(!nametag_hider::should_hide_nametag(
+            &cfg,
+            "minecraft:armor_stand",
+            Some("§6﴾ [Lv200] §cKuudra ﴿")
+        ));
+        assert!(!nametag_hider::should_hide_nametag(
+            &cfg,
+            "minecraft:armor_stand",
+            Some("Supply Drop")
+        ));
+
+        set_bool(&mut st.config, "nametag_hider", "hide_all_armor_stands", true);
+        feet.sync_section11_caches_from_state(&mut st, 0, false);
+        let cfg_all = *feet.nametag_hider_cfg.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(nametag_hider::should_hide_nametag(
+            &cfg_all,
+            "minecraft:armor_stand",
+            Some("Supply Drop")
+        ));
+    }
+
+    #[test]
+    fn new_0ee5716_render_hiders_bits_control_entity_fire_nausea_and_darkness() {
+        for (key, bit) in [
+            ("hide_entity_fire", render_hiders::OVERLAY_ENTITY_FIRE),
+            ("hide_nausea", render_hiders::OVERLAY_NAUSEA),
+            ("hide_darkness", render_hiders::OVERLAY_DARKNESS),
+        ] {
+            let feet = Feet::default();
+            let mut st = RuntimeState::default();
+            enable_module(&mut st.config, "render_hiders");
+            set_bool(&mut st.config, "render_hiders", key, true);
+            feet.sync_section11_caches_from_state(&mut st, 0, false);
+            assert_eq!(feet.render_hiders_overlays.load(Ordering::Acquire), bit);
+        }
+    }
+
+    #[test]
+    fn etherwarp_overlay_syncs_not_playing_and_draws_valid_and_invalid_hits() {
+        let feet = Feet::default();
+        let mut st = RuntimeState::default();
+        enable_module(&mut st.config, "etherwarp_aim");
+        set_choice(&mut st.config, "etherwarp_aim", "render_style", 0);
+        set_choice(&mut st.config, "etherwarp_aim", "sound_mode", 2);
+        set_num(&mut st.config, "etherwarp_aim", "sound_volume", 0.8);
+        set_num(&mut st.config, "etherwarp_aim", "sound_pitch", 1.5);
+        set_bool(&mut st.config, "etherwarp_aim", "show_fail", true);
+        feet.sync_section11_caches_from_state(&mut st, 0, false);
+        assert!(feet.etherwarp_active.load(Ordering::Acquire));
+        assert!(feet.etherwarp_sound_active.load(Ordering::Acquire));
+
+        let mut cfg = *feet.etherwarp_cfg.lock().unwrap_or_else(|e| e.into_inner());
+        let valid_hit = EtherwarpHit {
+            pos: [1, 64, 2],
+            valid: true,
+        };
+        let invalid_hit = EtherwarpHit {
+            pos: [1, 64, 5],
+            valid: false,
+        };
+
+        let mut both = MockWorldDraw::default();
+        Feet::draw_etherwarp_hit(&mut both, &cfg, valid_hit, 0);
+        assert_eq!(both.lines, 12);
+        assert_eq!(both.quads, 6);
+
+        cfg.render_style = 1;
+        let mut outline = MockWorldDraw::default();
+        Feet::draw_etherwarp_hit(&mut outline, &cfg, valid_hit, 0);
+        assert_eq!(outline.lines, 12);
+        assert_eq!(outline.quads, 0);
+
+        cfg.render_style = 2;
+        let mut filled = MockWorldDraw::default();
+        Feet::draw_etherwarp_hit(&mut filled, &cfg, valid_hit, 0);
+        assert_eq!(filled.lines, 0);
+        assert_eq!(filled.quads, 6);
+
+        cfg.render_style = 0;
+        let mut invalid_shown = MockWorldDraw::default();
+        Feet::draw_etherwarp_hit(&mut invalid_shown, &cfg, invalid_hit, 0);
+        assert_eq!(invalid_shown.lines, 12);
+        assert_eq!(invalid_shown.quads, 6);
+
+        cfg.show_fail = false;
+        let mut invalid_hidden = MockWorldDraw::default();
+        Feet::draw_etherwarp_hit(&mut invalid_hidden, &cfg, invalid_hit, 0);
+        assert_eq!(invalid_hidden.lines, 0);
+        assert_eq!(invalid_hidden.quads, 0);
+    }
+
+    #[test]
+    fn chat_waypoints_default_on_and_kuudra_supply_pearl_hooks_integrate_cleanly() {
+        let feet = Feet::default();
+        let mut st = RuntimeState::default();
+        assert!(st.config.module_enabled("chat_waypoints", true));
+        assert_eq!(st.location.current_area, Island::Unknown);
+        assert_eq!(feet.local_player_entity_id.load(Ordering::Acquire), 0);
+
+        let cw_cfg = st.chat_waypoints_cfg();
+        assert_eq!(
+            st.chat_waypoints.on_chat(
+                "Party > [MVP+] Alice: x: 10, y: 64, z: -20 | Vanguard",
+                Some("Me"),
+                1_000,
+                &cw_cfg,
+            ),
+            Some([10, 64, -20])
+        );
+        assert_eq!(st.chat_waypoints.waypoints.len(), 1);
+        st.chat_waypoints.prune(62_000);
+        assert!(st.chat_waypoints.waypoints.is_empty());
+
+        feet.kuudra_hide_supply_stands.store(true, Ordering::Release);
+        feet.kuudra_hidden_supply_stand_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(777);
+        assert!(supplies::is_default_kuudra_supply_stand_text("§cBRING SUPPLY CHEST HERE"));
+        assert!(supplies::is_default_kuudra_supply_stand_text("§eCLICK TO PICK UP!"));
+        assert!(feet
+            .kuudra_hidden_supply_stand_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&777));
+
+        enable_module(&mut st.config, "kuudra_supplies");
+        enable_module(&mut st.config, "kuudra_pearls");
+        st.kuudra_supplies.on_phase_start(1_000);
+        st.kuudra_supplies.lock_pre_spot([-67.5, 77.0, -122.5]);
+        let mut outbox = features::kuudra::state::PartyChatOutbox::default();
+        let scfg = st.supplies_cfg();
+        st.kuudra_supplies.on_chat(
+            "Party > Teammate: No Triangle!",
+            Some("Me"),
+            1_200,
+            &scfg,
+            &mut outbox,
+        );
+        assert!(st.kuudra_supplies.evaluate_second_supply_alert(1_250, true));
+        assert_eq!(st.kuudra_supplies.second_supply_dest, Some("SHOP"));
+        assert_eq!(
+            st.kuudra_supplies
+                .active_second_supply_callout(1_300)
+                .map(|(t, _, _)| t),
+            Some("GO SHOP!")
+        );
+
+        let completed = st
+            .kuudra_supplies
+            .completed_pile_ids(&st.kuudra_waypoints.drop_off_piles);
+        let (markers, _, _) = st.kuudra_pearls.active_pearl_markers(
+            [-68.0, 77.0, -123.0],
+            [-68.0, 78.62, -123.0],
+            false,
+            80,
+            Some(KuudraTier::Infernal),
+            st.kuudra_supplies.missing_pre_id,
+            &completed,
+            &st.kuudra_waypoints,
+            1_300,
+        );
+        assert!(!markers.is_empty());
+        assert!(!st.kuudra_pearls.hud_lines(&markers, 1_300).is_empty());
+
+        st.kuudra_supplies
+            .on_title_progress(41, Some(KuudraTier::Infernal), 2_000);
+        assert!(st
+            .kuudra_supplies
+            .smooth_pickup_ratio(2_100)
+            .is_some_and(|(r, pct)| pct == 41 && (0.41..0.48).contains(&r)));
+        assert!(st.kuudra_supplies.smooth_pickup_ratio(3_600).is_none());
+    }
+
+    #[test]
+    fn five_bug_fixes_hook_integration() {
+        let mut st = RuntimeState::default();
+        enable_module(&mut st.config, "pack_disabler");
+        set_bool(&mut st.config, "pack_disabler", "block_server_pack", false);
+        set_choice(&mut st.config, "pack_disabler", "model_mode", 0);
+        st.pack_disabler.add_whitelist("FLOWING_FALL_RUNE;3");
+        sync_pack_disabler_live(&st.config, &st.pack_disabler);
+        assert!(pack_disabler_item_active());
+        assert!(pack_disabler_hotbar_uncached());
+        assert_eq!(
+            pack_disabler_resolve_rewrite(
+                None,
+                None,
+                Some("hypixel_skyblock:item/cosmetic/taylor/fall26/flower_petal_8_tintable"),
+                None,
+                true,
+            ),
+            None
+        );
+        assert_eq!(
+            pack_disabler_resolve_rewrite(
+                Some("RUNE"),
+                None,
+                Some("hypixel_skyblock:item/cosmetic/taylor/fall26/flower_petal_8_tintable"),
+                Some("FLOWING_FALL_RUNE;3"),
+                false,
+            ),
+            Some(PackDisablerItemRewrite::StripModel)
+        );
+        assert_eq!(
+            pack_disabler_format_rune_key("flowing_fall", 3),
+            Some("FLOWING_FALL_RUNE;3".to_owned())
+        );
+
+        assert_eq!(SUPPLY_REEL_RADIUS, 5.0);
+        assert!(
+            !ui::KUUDRA_SUPPLIES_SETTINGS
+                .iter()
+                .any(|s| s.key == "reel_range_radius")
+        );
+        assert!(bobber_in_reel_range([0.0, 75.9, 4.9], [0.0, 75.0, 0.0], 5.0));
+        assert!(!bobber_in_reel_range([0.0, 75.9, 5.1], [0.0, 75.0, 0.0], 5.0));
+
+        let feet = Feet::default();
+        assert!(!feet.kuudra_qol_in_kuudra.load(Ordering::Acquire));
+        feet.kuudra_supplies_hide_title.store(true, Ordering::Release);
+        assert!(
+            feet.kuudra_supplies_hide_title.load(Ordering::Acquire)
+                && qol::should_hide_gui_layer(true, "minecraft:title", false, true)
+        );
+        assert!(qol::should_hide_gui_layer(
+            true,
+            "minecraft:boss_overlay",
+            true,
+            false
+        ));
+        feet.clear_kuudra_qol_flags();
+        assert!(!feet.kuudra_supplies_hide_title.load(Ordering::Acquire));
+
+        assert!(!qol::is_useless_perk_slot("§aHuman Cannonball I"));
+        assert!(qol::is_useless_perk_slot("§cSteady Hands I"));
+
+        st.kuudra_run.on_chat(
+            "[NPC] Elle: Okay adventurers, I will go and fish up Kuudra!",
+            1_000,
+        );
+        st.kuudra_run.on_chat(
+            "[NPC] Elle: OMG! Great work collecting my supplies!",
+            2_000,
+        );
+        assert_eq!(st.kuudra_run.phase, features::kuudra::state::KuudraPhase::Build);
+        st.kuudra_build.update_live_piles(
+            vec![build::LiveBuildPile {
+                pos: [-98.5, 78.4, -113.5],
+                label: "PROGRESS: 97%".into(),
+                pct: 97.0,
+            }],
+            3_000,
+        );
+        let tr = st.kuudra_run.on_chat(
+            "[NPC] Elle: Phew! The Ballista is finally ready!",
+            4_000,
+        );
+        assert_eq!(
+            tr,
+            Some((
+                features::kuudra::state::KuudraPhase::Build,
+                features::kuudra::state::KuudraPhase::Stun,
+            ))
+        );
+        st.kuudra_build.mark_complete();
+        assert_eq!(st.kuudra_build.overall_pct, 100.0);
+        assert!(st.kuudra_build.active_piles.is_empty());
+    }
+
+    #[test]
+    fn kuudra_qol_render_name_tag_hides_build_stand_and_keeps_elle() {
+        let feet = Feet::default();
+        feet.kuudra_qol_hide_stands.store(true, Ordering::Release);
+        assert!(qol::should_hide_armor_stand(
+            true,
+            Some("§e§lSHIFT + CLICK TO BUILD")
+        ));
+        assert!(!qol::should_hide_armor_stand(true, Some("[NPC] Elle")));
+        feet.kuudra_useless_stand_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(9001);
+
+        let mut build_text = None;
+        let mut build_ev = RenderNameTagEvent {
+            entity_id: 9001,
+            kind: "minecraft:armor_stand",
+            vanilla_visible: true,
+            visible: true,
+            text: &mut build_text,
+        };
+        feet.apply_render_name_tag(1_000, &mut build_ev);
+        assert!(!build_ev.visible);
+
+        let mut elle_text = None;
+        let mut elle_ev = RenderNameTagEvent {
+            entity_id: 9002,
+            kind: "minecraft:armor_stand",
+            vanilla_visible: true,
+            visible: true,
+            text: &mut elle_text,
+        };
+        feet.apply_render_name_tag(1_000, &mut elle_ev);
+        assert!(elle_ev.visible);
+
+        feet.kuudra_qol_hide_stands.store(false, Ordering::Release);
+        let mut off_text = None;
+        let mut off_ev = RenderNameTagEvent {
+            entity_id: 9001,
+            kind: "minecraft:armor_stand",
+            vanilla_visible: true,
+            visible: true,
+            text: &mut off_text,
+        };
+        feet.apply_render_name_tag(1_000, &mut off_ev);
+        assert!(off_ev.visible);
+    }
+}

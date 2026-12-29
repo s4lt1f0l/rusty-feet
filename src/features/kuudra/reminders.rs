@@ -335,6 +335,35 @@ impl KuudraRemindersState {
         }
     }
 
+    pub fn sync_external_missing_pile(
+        &mut self,
+        pre: Option<Pre>,
+        pile: Pile,
+        now_ms: u64,
+        second_supply_enabled: bool,
+    ) {
+        if self.pre.is_none() {
+            self.pre = pre;
+        }
+        if !self.called_piles.contains(&pile) {
+            self.called_piles.push(pile);
+        }
+        self.missing = Some(pile);
+        if let Some(p) = self.pre {
+            let own = p.own_pile();
+            let miss = if self.called_piles.contains(&own) {
+                own
+            } else {
+                pile
+            };
+            if Some(miss) != self.dispatched {
+                self.dispatched = Some(miss);
+                let dest = second_supply_destination(p, miss);
+                self.set_target(dest, now_ms, second_supply_enabled);
+            }
+        }
+    }
+
     pub fn on_tick(
         &mut self,
         player_pos: [f64; 3],
